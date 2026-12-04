@@ -113,6 +113,8 @@ QString Merger::Change::outcomeString() const
         return tr("Overwrite from new version, history added");
     case Outcome::IncomingAddedToHistory:
         return tr("Current version kept, history added");
+    case Outcome::IncomingHistoryOnly:
+        return tr("Current version kept, only history added");
     case Outcome::SameTimestampConflict:
         return tr("Conflict, requires manual edit");
     case Outcome::None:
@@ -531,16 +533,16 @@ Merger::ChangeList Merger::resolveEntryConflict_MergeHistories(const MergeContex
         if (changed) {
             // Last access time and usage count change when an entry is only opened or copied, so they
             // don't count as conflicting contents
-            const bool sameTimestampConflict =
-                comparison == 0
-                && !targetEntry->equals(sourceEntry,
+            auto outcome = Change::Outcome::IncomingAddedToHistory;
+            if (comparison == 0) {
+                const bool sameContents =
+                    targetEntry->equals(sourceEntry,
                                         CompareItemIgnoreMilliseconds | CompareItemIgnoreHistory
                                             | CompareItemIgnoreLocation | CompareItemIgnoreStatistics);
-            changes << Change(Change::Type::Modified,
-                              *targetEntry,
-                              sameTimestampConflict ? Change::Outcome::SameTimestampConflict
-                                                    : Change::Outcome::IncomingAddedToHistory,
-                              differences.join(", "))
+                // Same contents: only older versions are added. Different contents: a conflict
+                outcome = sameContents ? Change::Outcome::IncomingHistoryOnly : Change::Outcome::SameTimestampConflict;
+            }
+            changes << Change(Change::Type::Modified, *targetEntry, outcome, differences.join(", "))
                            .setTimes(targetEntry->timeInfo().lastModificationTime(),
                                      sourceEntry->timeInfo().lastModificationTime());
         }

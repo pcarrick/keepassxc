@@ -345,7 +345,8 @@ void TestMerge::testMergeOutcome()
         const auto changes = Merger(dbSource.data(), dbDestination.data()).merge(true);
         const auto* change = findChange(changes, entrySource->uuid());
         QVERIFY(change);
-        QCOMPARE(change->outcome(), Merger::Change::Outcome::IncomingAddedToHistory);
+        QCOMPARE(change->outcome(), Merger::Change::Outcome::IncomingHistoryOnly);
+        QCOMPARE(change->details(), QString("History"));
     }
 
     // Added entries carry no outcome
