@@ -75,6 +75,11 @@ private:
     void setupChangeTable();
     void updateChangeTable();
 
+    // Comparison pane under the table: both versions of the selected change, field by field
+    void setupComparePane();
+    void onChangeSelected();
+    void updateComparePane();
+
     QScopedPointer<Ui::MergeDialog> m_ui;
     QScopedPointer<QMenu> m_headerContextMenu;
 

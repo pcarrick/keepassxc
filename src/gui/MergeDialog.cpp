@@ -20,9 +20,15 @@
 
 #include "core/Clock.h"
 #include "core/Database.h"
+#include "core/Entry.h"
+#include "core/Group.h"
 
 #include <QPushButton>
 #include <QShortcut>
+
+#include <algorithm>
+#include <functional>
+#include <tuple>
 
 namespace
 {
@@ -57,6 +63,174 @@ namespace
             return dateTime < otherDateTime;
         }
     };
+    // One line of the comparison pane: a field and its value in each version
+    struct CompareRow
+    {
+        enum class Kind
+        {
+            Text,
+            Password,
+            Notes
+        };
+
+        QString field;
+        Kind kind = Kind::Text;
+        QString yours;
+        QString incoming;
+        bool hasYours = false;
+        bool hasIncoming = false;
+        bool differs = false;
+        // Shown even when only differing fields are listed
+        bool alwaysShown = false;
+        // Modification time row: the newer side is shown in bold
+        bool yoursNewer = false;
+        bool incomingNewer = false;
+    };
+
+    template <typename T>
+    CompareRow& addCompareRow(QList<CompareRow>& rows,
+                              const QString& field,
+                              const T* yours,
+                              const T* incoming,
+                              const std::function<QString(const T*)>& value,
+                              const std::function<bool(const T*, const T*)>& equal = {},
+                              CompareRow::Kind kind = CompareRow::Kind::Text)
+    {
+        CompareRow row;
+        row.field = field;
+        row.kind = kind;
+        if (yours) {
+            row.yours = value(yours);
+            row.hasYours = true;
+        }
+        if (incoming) {
+            row.incoming = value(incoming);
+            row.hasIncoming = true;
+        }
+        if (yours && incoming) {
+            row.differs = equal ? !equal(yours, incoming) : row.yours != row.incoming;
+        }
+        rows << row;
+        return rows.last();
+    }
+
+    template <typename T> void addModifiedRow(QList<CompareRow>& rows, const T* yours, const T* incoming)
+    {
+        auto& row = addCompareRow<T>(rows, MergeDialog::tr("Modified"), yours, incoming, [](const T* item) {
+            return Clock::toString(item->timeInfo().lastModificationTime().toLocalTime());
+        });
+        row.alwaysShown = true;
+        if (yours && incoming) {
+            const auto yoursTime = yours->timeInfo().lastModificationTime();
+            const auto incomingTime = incoming->timeInfo().lastModificationTime();
+            row.differs = yoursTime != incomingTime;
+            row.yoursNewer = yoursTime > incomingTime;
+            row.incomingNewer = incomingTime > yoursTime;
+        }
+    }
+
+    template <typename T> QString expiryText(const T* item)
+    {
+        return item->timeInfo().expires() ? Clock::toString(item->timeInfo().expiryTime().toLocalTime())
+                                          : MergeDialog::tr("Never");
+    }
+
+    QList<CompareRow> compareEntries(const Entry* yours, const Entry* incoming)
+    {
+        using Kind = CompareRow::Kind;
+        QList<CompareRow> rows;
+        addModifiedRow<Entry>(rows, yours, incoming);
+        addCompareRow<Entry>(rows, MergeDialog::tr("Group"), yours, incoming, [](const Entry* entry) {
+            return entry->group() ? entry->group()->fullPath() : QString();
+        });
+        addCompareRow<Entry>(
+            rows, MergeDialog::tr("Title"), yours, incoming, [](const Entry* entry) { return entry->title(); });
+        addCompareRow<Entry>(
+            rows, MergeDialog::tr("Username"), yours, incoming, [](const Entry* entry) { return entry->username(); });
+        addCompareRow<Entry>(
+            rows,
+            MergeDialog::tr("Password"),
+            yours,
+            incoming,
+            [](const Entry* entry) { return entry->password(); },
+            {},
+            Kind::Password);
+        addCompareRow<Entry>(
+            rows, MergeDialog::tr("URL"), yours, incoming, [](const Entry* entry) { return entry->url(); });
+        addCompareRow<Entry>(
+            rows,
+            MergeDialog::tr("Notes"),
+            yours,
+            incoming,
+            [](const Entry* entry) { return entry->notes(); },
+            {},
+            Kind::Notes);
+        addCompareRow<Entry>(rows, MergeDialog::tr("Tags"), yours, incoming, [](const Entry* entry) {
+            return entry->tagList().join(", ");
+        });
+        addCompareRow<Entry>(
+            rows, MergeDialog::tr("Expires"), yours, incoming, [](const Entry* entry) { return expiryText(entry); });
+        // Only whether TOTP is set is shown, never its secret
+        addCompareRow<Entry>(
+            rows,
+            MergeDialog::tr("TOTP"),
+            yours,
+            incoming,
+            [](const Entry* entry) { return entry->hasTotp() ? MergeDialog::tr("Set") : MergeDialog::tr("Not set"); },
+            [](const Entry* a, const Entry* b) { return a->totpSettingsString() == b->totpSettingsString(); });
+        addCompareRow<Entry>(
+            rows,
+            MergeDialog::tr("Attachments"),
+            yours,
+            incoming,
+            [](const Entry* entry) { return entry->attachments()->keys().join(", "); },
+            [](const Entry* a, const Entry* b) { return *a->attachments() == *b->attachments(); });
+        // Attribute names only: their values may be protected
+        addCompareRow<Entry>(
+            rows,
+            MergeDialog::tr("Attributes"),
+            yours,
+            incoming,
+            [](const Entry* entry) { return entry->attributes()->customKeys().join(", "); },
+            [](const Entry* a, const Entry* b) {
+                const auto keys = a->attributes()->customKeys();
+                if (keys != b->attributes()->customKeys()) {
+                    return false;
+                }
+                return std::all_of(keys.cbegin(), keys.cend(), [a, b](const QString& key) {
+                    return a->attributes()->value(key) == b->attributes()->value(key);
+                });
+            });
+        addCompareRow<Entry>(rows, MergeDialog::tr("History"), yours, incoming, [](const Entry* entry) {
+            return MergeDialog::tr("%n version(s)", "", entry->historyItems().size());
+        });
+        return rows;
+    }
+
+    QList<CompareRow> compareGroups(const Group* yours, const Group* incoming)
+    {
+        QList<CompareRow> rows;
+        addModifiedRow<Group>(rows, yours, incoming);
+        addCompareRow<Group>(
+            rows, MergeDialog::tr("Name"), yours, incoming, [](const Group* group) { return group->name(); });
+        addCompareRow<Group>(
+            rows, MergeDialog::tr("Path"), yours, incoming, [](const Group* group) { return group->fullPath(); });
+        addCompareRow<Group>(
+            rows,
+            MergeDialog::tr("Notes"),
+            yours,
+            incoming,
+            [](const Group* group) { return group->notes(); },
+            {},
+            CompareRow::Kind::Notes);
+        addCompareRow<Group>(
+            rows, MergeDialog::tr("Expires"), yours, incoming, [](const Group* group) { return expiryText(group); });
+        return rows;
+    }
+
+    // Long notes are cut to their first line; the full text is in the tooltip
+    constexpr int NotesPreviewLength = 80;
+    const QString HiddenValue = QString("●").repeated(6);
 } // namespace
 
 MergeDialog::MergeDialog(QSharedPointer<Database> source, QSharedPointer<Database> target, QWidget* parent)
@@ -80,6 +254,7 @@ MergeDialog::MergeDialog(QSharedPointer<Database> source, QSharedPointer<Databas
 
     setupChangeTable();
     updateChangeTable();
+    setupComparePane();
 }
 
 MergeDialog::MergeDialog(const Merger::ChangeList& changes, QWidget* parent)
@@ -98,6 +273,8 @@ MergeDialog::MergeDialog(const Merger::ChangeList& changes, QWidget* parent)
     connect(m_ui->buttonBox, &QDialogButtonBox::accepted, this, &MergeDialog::close);
 
     setupChangeTable();
+    // Without the databases there is nothing to compare
+    m_ui->comparePane->hide();
 }
 
 MergeDialog::~MergeDialog() = default;
@@ -257,6 +434,143 @@ void MergeDialog::updateChangeTable()
     m_ui->changeTable->horizontalHeader()->setSortIndicator(-1, Qt::AscendingOrder);
     m_ui->changeTable->setSortingEnabled(true);
     m_ui->changeTable->horizontalHeader()->resizeSections(QHeaderView::ResizeMode::ResizeToContents);
+}
+
+void MergeDialog::setupComparePane()
+{
+    Q_ASSERT(m_ui);
+    auto* table = m_ui->compareTable;
+    table->setColumnCount(4);
+    table->setHorizontalHeaderLabels({"", tr("Field"), tr("Yours"), tr("Incoming")});
+    table->horizontalHeaderItem(0)->setToolTip(tr("≠ marks a field that differs"));
+    table->verticalHeader()->setVisible(false);
+    table->setShowGrid(false);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setSelectionMode(QAbstractItemView::NoSelection);
+    table->setFocusPolicy(Qt::NoFocus);
+    table->setWordWrap(false);
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
+    table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+    table->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Stretch);
+
+    m_ui->splitter->setStretchFactor(0, 3);
+    m_ui->splitter->setStretchFactor(1, 2);
+
+    connect(m_ui->changeTable, &QTableWidget::itemSelectionChanged, this, &MergeDialog::onChangeSelected);
+    connect(m_ui->showAllFieldsCheckBox, &QCheckBox::toggled, this, &MergeDialog::updateComparePane);
+    connect(m_ui->showPasswordsCheckBox, &QCheckBox::toggled, this, &MergeDialog::updateComparePane);
+    connect(m_ui->showNotesCheckBox, &QCheckBox::toggled, this, &MergeDialog::updateComparePane);
+
+    updateComparePane();
+}
+
+void MergeDialog::onChangeSelected()
+{
+    // Passwords and notes are hidden again for every newly selected row
+    for (auto* checkBox : {m_ui->showPasswordsCheckBox, m_ui->showNotesCheckBox}) {
+        QSignalBlocker blocker(checkBox);
+        checkBox->setChecked(false);
+    }
+    updateComparePane();
+}
+
+void MergeDialog::updateComparePane()
+{
+    auto* table = m_ui->compareTable;
+    table->setRowCount(0);
+
+    const Merger::Change* change = nullptr;
+    const auto selected = m_ui->changeTable->selectedItems();
+    if (!selected.isEmpty()) {
+        bool ok = false;
+        const int index = selected.first()->data(ChangeIndexRole).toInt(&ok);
+        if (ok && index >= 0 && index < m_changes.size()) {
+            change = &m_changes[index];
+        }
+    }
+    if (!change) {
+        m_ui->compareTitleLabel->setText(tr("Select a row to compare both versions."));
+        return;
+    }
+
+    QList<CompareRow> rows;
+    const auto uuid = change->uuid();
+    if (!uuid.isNull() && m_sourceDatabase && m_targetDatabase) {
+        const auto* yoursEntry = m_targetDatabase->rootGroup()->findEntryByUuid(uuid);
+        const auto* incomingEntry = m_sourceDatabase->rootGroup()->findEntryByUuid(uuid);
+        if (yoursEntry || incomingEntry) {
+            rows = compareEntries(yoursEntry, incomingEntry);
+        } else {
+            const Group* yoursGroup = m_targetDatabase->rootGroup()->findGroupByUuid(uuid);
+            const Group* incomingGroup = m_sourceDatabase->rootGroup()->findGroupByUuid(uuid);
+            if (yoursGroup || incomingGroup) {
+                rows = compareGroups(yoursGroup, incomingGroup);
+            }
+        }
+    }
+
+    const auto name = change->title().isEmpty() ? change->group() : change->title();
+    const auto summary = change->outcomeString().isEmpty() ? change->typeString() : change->outcomeString();
+    m_ui->compareTitleLabel->setText(QString("<b>%1</b>: %2").arg(name.toHtmlEscaped(), summary.toHtmlEscaped()));
+    if (rows.isEmpty()) {
+        return;
+    }
+
+    // Added items have nothing to compare against: show their filled fields
+    const bool onlyOneSide = !rows.first().hasYours || !rows.first().hasIncoming;
+    const bool showAll = m_ui->showAllFieldsCheckBox->isChecked();
+    const bool showPasswords = m_ui->showPasswordsCheckBox->isChecked();
+    const bool showNotes = m_ui->showNotesCheckBox->isChecked();
+
+    auto display = [&](const CompareRow& row, const QString& value, QString& toolTip) {
+        if (value.isEmpty()) {
+            return value;
+        }
+        if (row.kind == CompareRow::Kind::Password && !showPasswords) {
+            return HiddenValue;
+        }
+        if (row.kind == CompareRow::Kind::Notes) {
+            if (!showNotes) {
+                return HiddenValue;
+            }
+            toolTip = value;
+            auto preview = value.section('\n', 0, 0);
+            if (preview.size() > NotesPreviewLength || preview.size() < value.trimmed().size()) {
+                preview = preview.left(NotesPreviewLength) + QString(" …");
+            }
+            return preview;
+        }
+        return value;
+    };
+
+    for (const auto& row : rows) {
+        bool visible = showAll || row.alwaysShown || row.differs;
+        if (onlyOneSide && !showAll) {
+            visible = row.alwaysShown || !row.yours.isEmpty() || !row.incoming.isEmpty();
+        }
+        if (!visible) {
+            continue;
+        }
+
+        const int index = table->rowCount();
+        table->insertRow(index);
+        table->setItem(index, 0, new QTableWidgetItem(row.differs ? QString("≠") : QString()));
+        table->setItem(index, 1, new QTableWidgetItem(row.field));
+        const QList<std::tuple<int, bool, const QString*, bool>> sides = {
+            {2, row.hasYours, &row.yours, row.yoursNewer}, {3, row.hasIncoming, &row.incoming, row.incomingNewer}};
+        for (const auto& [column, hasValue, value, newer] : sides) {
+            QString toolTip;
+            auto* item = new QTableWidgetItem(hasValue ? display(row, *value, toolTip) : QString());
+            item->setToolTip(toolTip);
+            if (newer) {
+                auto font = item->font();
+                font.setBold(true);
+                item->setFont(font);
+            }
+            table->setItem(index, column, item);
+        }
+    }
 }
 
 void MergeDialog::performMerge()

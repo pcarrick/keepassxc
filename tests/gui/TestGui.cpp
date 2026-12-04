@@ -423,6 +423,76 @@ void TestGui::testMergeDatabase()
         }
     }
 
+    // selecting a row fills the comparison pane with both versions of that entry
+    auto* compareTable = mergeDialog->findChild<QTableWidget*>("compareTable");
+    auto* showAllFields = mergeDialog->findChild<QCheckBox*>("showAllFieldsCheckBox");
+    auto* showPasswords = mergeDialog->findChild<QCheckBox*>("showPasswordsCheckBox");
+    auto* showNotes = mergeDialog->findChild<QCheckBox*>("showNotesCheckBox");
+    QVERIFY(compareTable && showAllFields && showPasswords && showNotes);
+    QCOMPARE(compareTable->rowCount(), 0);
+
+    auto columnOf = [](QTableWidget* table, const QString& name) {
+        for (int column = 0; column < table->columnCount(); ++column) {
+            if (table->horizontalHeaderItem(column)->text() == name) {
+                return column;
+            }
+        }
+        return -1;
+    };
+    auto rowWithText = [](QTableWidget* table, int column, const QString& text) {
+        for (int row = 0; row < table->rowCount(); ++row) {
+            if (table->item(row, column) && table->item(row, column)->text() == text) {
+                return row;
+            }
+        }
+        return -1;
+    };
+    const QString hidden = QString("\u25cf").repeated(6);
+
+    const int sampleRow = rowWithText(changeTable, columnOf(changeTable, "Title"), "Sample Entry");
+    QVERIFY(sampleRow >= 0);
+    changeTable->selectRow(sampleRow);
+
+    // only differing fields are listed, plus the modification time
+    QVERIFY(rowWithText(compareTable, 1, "Modified") >= 0);
+    const int totpRow = rowWithText(compareTable, 1, "TOTP");
+    QVERIFY(totpRow >= 0);
+    QCOMPARE(compareTable->item(totpRow, 0)->text(), QString("\u2260"));
+    QCOMPARE(rowWithText(compareTable, 1, "Password"), -1);
+
+    // all fields: the equal password is listed, hidden until shown
+    showAllFields->setChecked(true);
+    int passwordRow = rowWithText(compareTable, 1, "Password");
+    QVERIFY(passwordRow >= 0);
+    QCOMPARE(compareTable->item(passwordRow, 0)->text(), QString());
+    QCOMPARE(compareTable->item(passwordRow, 2)->text(), hidden);
+    QCOMPARE(compareTable->item(passwordRow, 3)->text(), hidden);
+    const int notesRow = rowWithText(compareTable, 1, "Notes");
+    QVERIFY(notesRow >= 0);
+    QCOMPARE(compareTable->item(notesRow, 2)->text(), hidden);
+
+    showPasswords->setChecked(true);
+    showNotes->setChecked(true);
+    passwordRow = rowWithText(compareTable, 1, "Password");
+    QCOMPARE(compareTable->item(passwordRow, 2)->text(), QString("Password"));
+    QCOMPARE(compareTable->item(rowWithText(compareTable, 1, "Notes"), 2)->text(), QString("Notes"));
+
+    // another row hides passwords and notes again
+    const int addedRow = rowWithText(changeTable, columnOf(changeTable, "Title"), "pc");
+    QVERIFY(addedRow >= 0);
+    changeTable->selectRow(addedRow);
+    QVERIFY(!showPasswords->isChecked());
+    QVERIFY(!showNotes->isChecked());
+    // an added entry has no version on your side
+    const int titleRow = rowWithText(compareTable, 1, "Title");
+    QVERIFY(titleRow >= 0);
+    QCOMPARE(compareTable->item(titleRow, 2)->text(), QString());
+    QCOMPARE(compareTable->item(titleRow, 3)->text(), QString("pc"));
+
+    changeTable->selectRow(rowWithText(changeTable, columnOf(changeTable, "Title"), "Sample Entry"));
+    passwordRow = rowWithText(compareTable, 1, "Password");
+    QCOMPARE(compareTable->item(passwordRow, 2)->text(), hidden);
+
     QTest::keyClick(mergeDialog, Qt::Key_Enter);
 
     QTRY_COMPARE(dbMergeSpy.count(), 1);
