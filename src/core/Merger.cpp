@@ -135,6 +135,12 @@ int Merger::Change::droppedSourceHistory() const
     return m_droppedSourceHistory;
 }
 
+Merger::Change& Merger::Change::setOutcome(Outcome outcome)
+{
+    m_outcome = outcome;
+    return *this;
+}
+
 Merger::Change& Merger::Change::setGroup(const QString& group)
 {
     m_group = group;
@@ -430,6 +436,33 @@ Merger::resolveGroupConflict(const MergeContext& context, const Group* sourceChi
     const QDateTime timeExisting = targetChildGroup->timeInfo().lastModificationTime();
     const QDateTime timeOther = sourceChildGroup->timeInfo().lastModificationTime();
 
+    // Same time, different settings: yours is kept and the incoming settings are dropped. Show it as a
+    // conflict, like entries, instead of dropping them silently
+    if (timeExisting == timeOther) {
+        QStringList differences;
+        if (targetChildGroup->name() != sourceChildGroup->name()) {
+            differences << tr("Group name");
+        }
+        if (targetChildGroup->notes() != sourceChildGroup->notes()) {
+            differences << tr("Notes");
+        }
+        if (targetChildGroup->iconNumber() != sourceChildGroup->iconNumber()
+            || targetChildGroup->iconUuid() != sourceChildGroup->iconUuid()) {
+            differences << tr("Icon");
+        }
+        if (targetChildGroup->timeInfo().expiryTime() != sourceChildGroup->timeInfo().expiryTime()) {
+            differences << tr("Expiry time");
+        }
+        if (!differences.isEmpty()) {
+            changes << Change(Change::Type::Modified, *targetChildGroup, differences.join(", "))
+                           .setGroup(originalPath(targetChildGroup))
+                           .setOutcome(Change::Outcome::SameTimestampConflict)
+                           .setTimes(timeExisting, timeOther)
+                           .setDecidedBy(Change::DecidedBy::ModificationTime);
+        }
+        return changes;
+    }
+
     // only if the other group is newer, update the existing one.
     if (timeExisting < timeOther) {
         QStringList modifications;
@@ -635,18 +668,19 @@ Merger::ChangeList Merger::resolveEntryConflict_MergeHistories(const MergeContex
                qPrintable(targetEntry->title()),
                qPrintable(sourceEntry->title()),
                qPrintable(targetEntry->group()->name()));
+        // Last access time and usage count change when an entry is only opened or copied, so they
+        // don't count as conflicting contents
+        const bool sameContents = comparison != 0
+                                  || targetEntry->equals(sourceEntry,
+                                                         CompareItemIgnoreMilliseconds | CompareItemIgnoreHistory
+                                                             | CompareItemIgnoreLocation | CompareItemIgnoreStatistics);
         DroppedHistory dropped;
         const bool changed = mergeHistory(sourceEntry, targetEntry, mergeMethod, maxItems, &dropped);
-        if (changed) {
-            // Last access time and usage count change when an entry is only opened or copied, so they
-            // don't count as conflicting contents
+        if (changed || !sameContents) {
             auto outcome = Change::Outcome::IncomingAddedToHistory;
             if (comparison == 0) {
-                const bool sameContents =
-                    targetEntry->equals(sourceEntry,
-                                        CompareItemIgnoreMilliseconds | CompareItemIgnoreHistory
-                                            | CompareItemIgnoreLocation | CompareItemIgnoreStatistics);
-                // Same contents: only older versions are added. Different contents: a conflict
+                // Same contents: only older versions are added. Different contents: a conflict, shown even
+                // when the history doesn't change (yours is kept and the incoming version is dropped)
                 outcome = sameContents ? Change::Outcome::IncomingHistoryOnly : Change::Outcome::SameTimestampConflict;
             }
             // History-only rows are decided by the older versions; the others by the modification times

@@ -665,6 +665,87 @@ void TestMerge::testMergePreviewMatchesMerge()
     QCOMPARE(movedRows, 2);
 }
 
+/**
+ * Both sides changed an item at the same time: yours is kept and the incoming change is dropped.
+ * That always gets a conflict row, also when there is no history to add and for groups.
+ */
+void TestMerge::testMergeSameTimeConflictRows()
+{
+    const QDateTime time(QDate(2020, 1, 10), QTime(9, 0), QTimeZone::UTC);
+    QScopedPointer<Database> dbDestination(new Database());
+    auto* group = new Group();
+    group->setUuid(QUuid::createUuid());
+    group->setName("Clubs");
+    group->setNotes("Thursdays");
+    group->setParent(dbDestination->rootGroup());
+    auto* quietGroup = new Group();
+    quietGroup->setUuid(QUuid::createUuid());
+    quietGroup->setName("Quiet");
+    quietGroup->setParent(dbDestination->rootGroup());
+    auto* entry = new Entry();
+    entry->setUuid(QUuid::createUuid());
+    entry->setTitle("Printer");
+    entry->setPassword("yours");
+    entry->setGroup(dbDestination->rootGroup());
+    auto* opened = new Entry();
+    opened->setUuid(QUuid::createUuid());
+    opened->setTitle("Opened");
+    opened->setGroup(dbDestination->rootGroup());
+    for (auto* item : {group, quietGroup}) {
+        item->setUpdateTimeinfo(false);
+        TimeInfo timeInfo = item->timeInfo();
+        timeInfo.setLastModificationTime(time);
+        item->setTimeInfo(timeInfo);
+    }
+    for (auto* item : {entry, opened}) {
+        item->setUpdateTimeinfo(false);
+        TimeInfo timeInfo = item->timeInfo();
+        timeInfo.setLastModificationTime(time);
+        item->setTimeInfo(timeInfo);
+    }
+
+    QScopedPointer<Database> dbSource(
+        createTestDatabaseStructureClone(dbDestination.data(), Entry::CloneNoFlags, Group::CloneIncludeEntries));
+    // Changed at the same time on incoming
+    auto* sourceGroup = dbSource->rootGroup()->findGroupByUuid(group->uuid());
+    sourceGroup->setUpdateTimeinfo(false);
+    sourceGroup->setNotes("Tuesdays");
+    // Set the time again: the cloned group doesn't have the original's time
+    TimeInfo sourceGroupTime = sourceGroup->timeInfo();
+    sourceGroupTime.setLastModificationTime(time);
+    sourceGroupTime.setLocationChanged(group->timeInfo().locationChanged());
+    sourceGroup->setTimeInfo(sourceGroupTime);
+    auto* sourceEntry = dbSource->rootGroup()->findEntryByUuid(entry->uuid());
+    sourceEntry->setUpdateTimeinfo(false);
+    sourceEntry->setPassword("incoming");
+    // Only opened more often on incoming: not a conflict
+    auto* sourceOpened = dbSource->rootGroup()->findEntryByUuid(opened->uuid());
+    sourceOpened->setUpdateTimeinfo(false);
+    TimeInfo openedTime = sourceOpened->timeInfo();
+    openedTime.setUsageCount(5);
+    openedTime.setLastAccessTime(time.addDays(3));
+    sourceOpened->setTimeInfo(openedTime);
+
+    const auto preview = Merger(dbSource.data(), dbDestination.data()).merge(true);
+    QCOMPARE(preview.size(), 2);
+    for (const auto& change : preview) {
+        QCOMPARE(change.type(), Merger::Change::Type::Modified);
+        QCOMPARE(change.outcome(), Merger::Change::Outcome::SameTimestampConflict);
+        QCOMPARE(change.decidedBy(), Merger::Change::DecidedBy::ModificationTime);
+    }
+    QVERIFY(preview.at(0).isGroup() != preview.at(1).isGroup());
+    for (const auto& change : preview) {
+        QCOMPARE(change.details(), change.isGroup() ? QString("Notes") : QString("Password"));
+        QCOMPARE(change.uuid(), change.isGroup() ? group->uuid() : entry->uuid());
+    }
+
+    // The real merge reports the same and keeps yours
+    const auto changes = Merger(dbSource.data(), dbDestination.data()).merge();
+    QCOMPARE(changes, preview);
+    QCOMPARE(group->notes(), QString("Thursdays"));
+    QCOMPARE(dbDestination->rootGroup()->findEntryByUuid(entry->uuid())->password(), QString("yours"));
+}
+
 void TestMerge::testResolveConflictExisting()
 {
     QScopedPointer<Database> dbDestination(createTestDatabase());

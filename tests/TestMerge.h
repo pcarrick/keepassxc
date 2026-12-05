@@ -35,6 +35,7 @@ private slots:
     void testMergeOutcome();
     void testMergeHistoryLimit();
     void testMergePreviewMatchesMerge();
+    void testMergeSameTimeConflictRows();
     void testResolveConflictExisting();
     void testResolveGroupConflictOlder();
     void testMergeNotModified();

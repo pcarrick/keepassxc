@@ -99,6 +99,7 @@ public:
         Change& setDroppedHistory(int target, int source);
         // The group path shown for the item: where it is in the target database before the merge
         Change& setGroup(const QString& group);
+        Change& setOutcome(Outcome outcome);
         // Warning text when older versions are dropped, empty otherwise
         [[nodiscard]] QString droppedHistoryString() const;
         [[nodiscard]] QString outcomeString() const;
