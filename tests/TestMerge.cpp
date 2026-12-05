@@ -556,6 +556,96 @@ void TestMerge::testMergeHistoryLimit()
     }
 }
 
+/**
+ * The preview (dry run) doesn't move or rename anything, the real merge does as it goes. Both
+ * have to report the same changes, with each entry in the group it ends up in.
+ */
+void TestMerge::testMergePreviewMatchesMerge()
+{
+    auto day = [](int d) { return QDateTime(QDate(2020, 1, d), QTime(9, 0), QTimeZone::UTC); };
+    auto setTimes = [](auto* item, const QDateTime& modified, const QDateTime& locationChanged) {
+        TimeInfo timeInfo = item->timeInfo();
+        timeInfo.setLastModificationTime(modified);
+        timeInfo.setLocationChanged(locationChanged);
+        item->setTimeInfo(timeInfo);
+    };
+
+    QScopedPointer<Database> dbDestination(new Database());
+    auto* home = new Group();
+    home->setName("Home");
+    home->setParent(dbDestination->rootGroup());
+    auto* archive = new Group();
+    archive->setName("Archive");
+    archive->setParent(dbDestination->rootGroup());
+    auto* hobbies = new Group();
+    hobbies->setName("Hobbies");
+    hobbies->setParent(home);
+    for (auto* group : {home, archive, hobbies}) {
+        group->setUuid(QUuid::createUuid());
+        group->setUpdateTimeinfo(false);
+        setTimes(group, day(1), day(1));
+    }
+    // Moved and changed on incoming (Home → Archive)
+    auto* library = new Entry();
+    library->setUuid(QUuid::createUuid());
+    library->setUpdateTimeinfo(false);
+    library->setTitle("Library");
+    library->setPassword("old");
+    library->setGroup(home);
+    setTimes(library, day(2), day(1));
+    // Changed on incoming, inside a group incoming moved (Home → Archive) and renamed (Hobbies → Sport)
+    auto* chess = new Entry();
+    chess->setUuid(QUuid::createUuid());
+    chess->setUpdateTimeinfo(false);
+    chess->setTitle("Chess");
+    chess->setPassword("old");
+    chess->setGroup(hobbies);
+    setTimes(chess, day(2), day(1));
+
+    QScopedPointer<Database> dbSource(
+        createTestDatabaseStructureClone(dbDestination.data(), Entry::CloneNoFlags, Group::CloneIncludeEntries));
+    auto* sourceArchive = dbSource->rootGroup()->findGroupByUuid(archive->uuid());
+    auto* sourceHobbies = dbSource->rootGroup()->findGroupByUuid(hobbies->uuid());
+    sourceHobbies->setParent(sourceArchive);
+    sourceHobbies->setName("Sport");
+    setTimes(sourceHobbies, day(5), day(5));
+    auto* sourceLibrary = dbSource->rootGroup()->findEntryByUuid(library->uuid());
+    sourceLibrary->setGroup(sourceArchive);
+    sourceLibrary->setPassword("new");
+    setTimes(sourceLibrary, day(4), day(5));
+    auto* sourceChess = dbSource->rootGroup()->findEntryByUuid(chess->uuid());
+    sourceChess->setPassword("new");
+    setTimes(sourceChess, day(4), day(1));
+
+    // A real merge replaces entries that incoming changed, so keep the UUIDs
+    const QUuid libraryUuid = library->uuid();
+    const QUuid chessUuid = chess->uuid();
+
+    const auto preview = Merger(dbSource.data(), dbDestination.data()).merge(true);
+    const auto changes = Merger(dbSource.data(), dbDestination.data()).merge();
+    QCOMPARE(changes, preview);
+
+    // The entries' rows name the groups they end up in
+    const QString libraryGroup = dbDestination->rootGroup()->findEntryByUuid(libraryUuid)->group()->fullPath();
+    const QString chessGroup = dbDestination->rootGroup()->findEntryByUuid(chessUuid)->group()->fullPath();
+    QVERIFY(libraryGroup.endsWith("/Archive"));
+    QVERIFY(chessGroup.endsWith("/Archive/Sport"));
+    int libraryRows = 0;
+    int chessRows = 0;
+    for (const auto& change : preview) {
+        if (change.uuid() == libraryUuid) {
+            ++libraryRows;
+            QCOMPARE(change.group(), libraryGroup);
+        } else if (change.uuid() == chessUuid) {
+            ++chessRows;
+            QCOMPARE(change.group(), chessGroup);
+        }
+    }
+    // Library: Moved + Modified; Chess: Modified
+    QCOMPARE(libraryRows, 2);
+    QCOMPARE(chessRows, 1);
+}
+
 void TestMerge::testResolveConflictExisting()
 {
     QScopedPointer<Database> dbDestination(createTestDatabase());

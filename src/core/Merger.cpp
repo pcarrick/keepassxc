@@ -135,6 +135,25 @@ int Merger::Change::droppedSourceHistory() const
     return m_droppedSourceHistory;
 }
 
+Merger::Change& Merger::Change::setGroup(const QString& group)
+{
+    m_group = group;
+    return *this;
+}
+
+// The path a group has after the merge. A dry run doesn't move or rename groups, so the planned
+// locations and names are looked up; a real run has already moved and renamed them
+QString Merger::plannedPath(const Group* group) const
+{
+    if (!group) {
+        return {};
+    }
+    if (const auto it = m_plannedPaths.constFind(group); it != m_plannedPaths.constEnd()) {
+        return it.value();
+    }
+    return plannedPath(group->parentGroup()) + "/" + group->name();
+}
+
 Merger::Change& Merger::Change::setDroppedHistory(int target, int source)
 {
     m_droppedTargetHistory = target;
@@ -272,6 +291,7 @@ void Merger::setSkipDatabaseCustomData(bool state)
 Merger::ChangeList Merger::merge(bool dryRun)
 {
     m_dryRun = dryRun;
+    m_plannedPaths.clear();
     // Order of merge steps is important - it is possible that we
     // create some items before deleting them afterwards
     ChangeList changes;
@@ -318,7 +338,12 @@ Merger::ChangeList Merger::mergeGroup(const MergeContext& context)
                     moveEntry(targetEntry, context.m_targetGroup);
                 }
             }
-            changes << resolveEntryConflict(context, sourceEntry, targetEntry);
+            // Report the group the entry ends up in, in the preview as in the real merge, where it is
+            // already moved; an entry that is moved and changed has its rows in the same group
+            const auto finalGroup = plannedPath(locationChanged ? context.m_targetGroup.data() : targetEntry->group());
+            for (auto& change : resolveEntryConflict(context, sourceEntry, targetEntry)) {
+                changes << change.setGroup(finalGroup);
+            }
         }
     }
 
@@ -337,7 +362,10 @@ Merger::ChangeList Merger::mergeGroup(const MergeContext& context)
             // Create the target group, it will be cleaned up later if in dry run mode
             targetChildGroup = sourceChildGroup->clone(Entry::CloneNoFlags, Group::CloneNoFlags);
             groupCreated = true;
-            if (!m_dryRun) {
+            if (m_dryRun) {
+                m_plannedPaths.insert(targetChildGroup,
+                                      plannedPath(context.m_targetGroup) + "/" + targetChildGroup->name());
+            } else {
                 moveGroup(targetChildGroup, context.m_targetGroup);
                 TimeInfo timeinfo = targetChildGroup->timeInfo();
                 timeinfo.setLocationChanged(sourceChildGroup->timeInfo().locationChanged());
@@ -359,6 +387,16 @@ Merger::ChangeList Merger::mergeGroup(const MergeContext& context)
                     timeinfo.setLocationChanged(sourceChildGroup->timeInfo().locationChanged());
                     targetChildGroup->setTimeInfo(timeinfo);
                 }
+            }
+            if (m_dryRun) {
+                // Plan the location and name the real run gives the group, for the paths of its contents
+                const bool moved = locationChanged && targetChildGroup->parent() != context.m_targetGroup;
+                const bool renamed = targetChildGroup->timeInfo().lastModificationTime()
+                                     < sourceChildGroup->timeInfo().lastModificationTime();
+                m_plannedPaths.insert(
+                    targetChildGroup,
+                    plannedPath(moved ? context.m_targetGroup.data() : targetChildGroup->parentGroup()) + "/"
+                        + (renamed ? sourceChildGroup->name() : targetChildGroup->name()));
             }
             changes << resolveGroupConflict(context, sourceChildGroup, targetChildGroup);
         }

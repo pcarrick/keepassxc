@@ -20,6 +20,8 @@
 
 #include "core/Group.h"
 
+#include <QHash>
+
 class Database;
 class Entry;
 
@@ -95,6 +97,8 @@ public:
         [[nodiscard]] int droppedTargetHistory() const;
         [[nodiscard]] int droppedSourceHistory() const;
         Change& setDroppedHistory(int target, int source);
+        // The group path the item ends up in
+        Change& setGroup(const QString& group);
         // Warning text when older versions are dropped, empty otherwise
         [[nodiscard]] QString droppedHistoryString() const;
         [[nodiscard]] QString outcomeString() const;
@@ -167,6 +171,9 @@ private:
     Group::MergeMode m_mode;
     bool m_skipCustomData = false;
     bool m_dryRun = false;
+    // Where groups will be after the merge (dry run only, a real run moves and renames them)
+    QHash<const Group*, QString> m_plannedPaths;
+    QString plannedPath(const Group* group) const;
 };
 
 #endif // KEEPASSXC_MERGER_H
