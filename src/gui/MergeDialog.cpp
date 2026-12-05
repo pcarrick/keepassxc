@@ -405,8 +405,29 @@ QColor MergeDialog::warningColor()
 QString MergeDialog::outcomeText(const Merger::Change& change) const
 {
     using Outcome = Merger::Change::Outcome;
+    // The table shows names as they are in your database now; say when the incoming one replaces it
+    QString newName;
+    if (m_sourceDatabase && m_targetDatabase && change.type() == Merger::Change::Type::Modified) {
+        if (change.isGroup()) {
+            const auto* yours = m_targetDatabase->rootGroup()->findGroupByUuid(change.uuid());
+            const auto* incoming = m_sourceDatabase->rootGroup()->findGroupByUuid(change.uuid());
+            if (yours && incoming && yours->name() != incoming->name()) {
+                newName = incoming->name();
+            }
+        } else if (change.outcome() == Outcome::IncomingReplacesCurrent) {
+            const auto* yours = m_targetDatabase->rootGroup()->findEntryByUuid(change.uuid());
+            const auto* incoming = m_sourceDatabase->rootGroup()->findEntryByUuid(change.uuid());
+            if (yours && incoming && yours->title() != incoming->title()) {
+                newName = incoming->title();
+            }
+        }
+    }
+
     switch (change.outcome()) {
     case Outcome::IncomingReplacesCurrent:
+        if (!newName.isEmpty()) {
+            return tr("Renamed to %1, incoming wins (newer), yours goes to history").arg(newName);
+        }
         return tr("Incoming wins (newer), yours goes to history");
     case Outcome::IncomingAddedToHistory:
         return tr("Yours kept (newer), incoming goes to history");
@@ -441,7 +462,11 @@ QString MergeDialog::outcomeText(const Merger::Change& change) const
     }
     case Merger::Change::Type::Modified:
         // Groups have no history: the incoming settings replace yours
-        return change.isGroup() ? tr("Incoming wins (newer)") : change.outcomeString();
+        if (!change.isGroup()) {
+            return change.outcomeString();
+        }
+        return newName.isEmpty() ? tr("Incoming wins (newer)")
+                                 : tr("Renamed to %1, incoming wins (newer)").arg(newName);
     case Merger::Change::Type::Deleted:
         return change.decidedBy() == Merger::Change::DecidedBy::ParentDeleted
                    ? tr("Deleted (its group was deleted on incoming)")

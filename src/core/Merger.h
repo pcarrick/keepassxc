@@ -97,7 +97,7 @@ public:
         [[nodiscard]] int droppedTargetHistory() const;
         [[nodiscard]] int droppedSourceHistory() const;
         Change& setDroppedHistory(int target, int source);
-        // The group path the item ends up in
+        // The group path shown for the item: where it is in the target database before the merge
         Change& setGroup(const QString& group);
         // Warning text when older versions are dropped, empty otherwise
         [[nodiscard]] QString droppedHistoryString() const;
@@ -171,9 +171,13 @@ private:
     Group::MergeMode m_mode;
     bool m_skipCustomData = false;
     bool m_dryRun = false;
-    // Where groups will be after the merge (dry run only, a real run moves and renames them)
-    QHash<const Group*, QString> m_plannedPaths;
-    QString plannedPath(const Group* group) const;
+    // Where each target group and entry is before the merge. A real merge moves and renames items as it
+    // goes, so rows use these paths to report the same as the preview: things as they are now
+    QHash<QUuid, QString> m_originalGroupPaths;
+    QHash<QUuid, QString> m_originalEntryPaths;
+    void recordOriginalPaths();
+    QString originalPath(const Group* group) const;
+    QString originalPath(const Entry* entry) const;
 };
 
 #endif // KEEPASSXC_MERGER_H

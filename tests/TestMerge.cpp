@@ -558,7 +558,7 @@ void TestMerge::testMergeHistoryLimit()
 
 /**
  * The preview (dry run) doesn't move or rename anything, the real merge does as it goes. Both
- * have to report the same changes, with each entry in the group it ends up in.
+ * have to report the same changes, with each item named and placed as it is before the merge.
  */
 void TestMerge::testMergePreviewMatchesMerge()
 {
@@ -620,30 +620,39 @@ void TestMerge::testMergePreviewMatchesMerge()
     // A real merge replaces entries that incoming changed, so keep the UUIDs
     const QUuid libraryUuid = library->uuid();
     const QUuid chessUuid = chess->uuid();
+    const QUuid hobbiesUuid = hobbies->uuid();
+    const QString homePath = home->fullPath();
+    const QString hobbiesPath = hobbies->fullPath();
 
     const auto preview = Merger(dbSource.data(), dbDestination.data()).merge(true);
     const auto changes = Merger(dbSource.data(), dbDestination.data()).merge();
     QCOMPARE(changes, preview);
 
-    // The entries' rows name the groups they end up in
-    const QString libraryGroup = dbDestination->rootGroup()->findEntryByUuid(libraryUuid)->group()->fullPath();
-    const QString chessGroup = dbDestination->rootGroup()->findEntryByUuid(chessUuid)->group()->fullPath();
-    QVERIFY(libraryGroup.endsWith("/Archive"));
-    QVERIFY(chessGroup.endsWith("/Archive/Sport"));
+    // The real merge did move and rename them
+    QVERIFY(dbDestination->rootGroup()->findEntryByUuid(libraryUuid)->group()->fullPath().endsWith("/Archive"));
+    QVERIFY(dbDestination->rootGroup()->findEntryByUuid(chessUuid)->group()->fullPath().endsWith("/Archive/Sport"));
+
+    // The rows name them as they were: Library in Home, Chess and the group in Home/Hobbies
     int libraryRows = 0;
     int chessRows = 0;
+    int hobbiesRows = 0;
     for (const auto& change : preview) {
         if (change.uuid() == libraryUuid) {
             ++libraryRows;
-            QCOMPARE(change.group(), libraryGroup);
+            QCOMPARE(change.group(), homePath);
+            QCOMPARE(change.title(), QString("Library"));
         } else if (change.uuid() == chessUuid) {
             ++chessRows;
-            QCOMPARE(change.group(), chessGroup);
+            QCOMPARE(change.group(), hobbiesPath);
+        } else if (change.uuid() == hobbiesUuid) {
+            ++hobbiesRows;
+            QCOMPARE(change.group(), hobbiesPath);
         }
     }
-    // Library: Moved + Modified; Chess: Modified
+    // Library: Moved + Modified; Chess: Modified; Hobbies: Moved + Modified (renamed)
     QCOMPARE(libraryRows, 2);
     QCOMPARE(chessRows, 1);
+    QCOMPARE(hobbiesRows, 2);
 
     // Moved rows name the group the item was in before: Home, for the entry and for the group
     int movedRows = 0;

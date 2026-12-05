@@ -141,17 +141,34 @@ Merger::Change& Merger::Change::setGroup(const QString& group)
     return *this;
 }
 
-// The path a group has after the merge. A dry run doesn't move or rename groups, so the planned
-// locations and names are looked up; a real run has already moved and renamed them
-QString Merger::plannedPath(const Group* group) const
+void Merger::recordOriginalPaths()
 {
-    if (!group) {
-        return {};
+    m_originalGroupPaths.clear();
+    m_originalEntryPaths.clear();
+    if (!m_context.m_targetRootGroup) {
+        return;
     }
-    if (const auto it = m_plannedPaths.constFind(group); it != m_plannedPaths.constEnd()) {
+    for (const Group* group : m_context.m_targetRootGroup->groupsRecursive(true)) {
+        m_originalGroupPaths.insert(group->uuid(), group->fullPath());
+        for (const Entry* entry : group->entries()) {
+            m_originalEntryPaths.insert(entry->uuid(), group->fullPath());
+        }
+    }
+}
+
+// The path of a target group before the merge, for items the merge doesn't know yet the current one
+QString Merger::originalPath(const Group* group) const
+{
+    return m_originalGroupPaths.value(group->uuid(), group->fullPath());
+}
+
+// The path of the group a target entry was in before the merge
+QString Merger::originalPath(const Entry* entry) const
+{
+    if (const auto it = m_originalEntryPaths.constFind(entry->uuid()); it != m_originalEntryPaths.constEnd()) {
         return it.value();
     }
-    return plannedPath(group->parentGroup()) + "/" + group->name();
+    return entry->group() ? entry->group()->fullPath() : QString();
 }
 
 Merger::Change& Merger::Change::setDroppedHistory(int target, int source)
@@ -291,7 +308,7 @@ void Merger::setSkipDatabaseCustomData(bool state)
 Merger::ChangeList Merger::merge(bool dryRun)
 {
     m_dryRun = dryRun;
-    m_plannedPaths.clear();
+    recordOriginalPaths();
     // Order of merge steps is important - it is possible that we
     // create some items before deleting them afterwards
     ChangeList changes;
@@ -329,8 +346,9 @@ Merger::ChangeList Merger::mergeGroup(const MergeContext& context)
                 targetEntry->timeInfo().locationChanged() < sourceEntry->timeInfo().locationChanged();
             if (locationChanged && targetEntry->group() != context.m_targetGroup) {
                 changes << Change(Change::Type::Moved,
-                                  *sourceEntry,
+                                  *targetEntry,
                                   tr("Previous location: %1").arg(targetEntry->group()->name()))
+                               .setGroup(originalPath(targetEntry))
                                .setTimes(targetEntry->timeInfo().lastModificationTime(),
                                          sourceEntry->timeInfo().lastModificationTime())
                                .setDecidedBy(Change::DecidedBy::LocationChanged);
@@ -338,11 +356,11 @@ Merger::ChangeList Merger::mergeGroup(const MergeContext& context)
                     moveEntry(targetEntry, context.m_targetGroup);
                 }
             }
-            // Report the group the entry ends up in, in the preview as in the real merge, where it is
-            // already moved; an entry that is moved and changed has its rows in the same group
-            const auto finalGroup = plannedPath(locationChanged ? context.m_targetGroup.data() : targetEntry->group());
+            // Report the entry where it is now, in the preview as in the real merge, where it may already
+            // be moved; an entry that is moved and changed has its rows in the same group
+            const auto currentGroup = originalPath(targetEntry);
             for (auto& change : resolveEntryConflict(context, sourceEntry, targetEntry)) {
-                changes << change.setGroup(finalGroup);
+                changes << change.setGroup(currentGroup);
             }
         }
     }
@@ -362,10 +380,7 @@ Merger::ChangeList Merger::mergeGroup(const MergeContext& context)
             // Create the target group, it will be cleaned up later if in dry run mode
             targetChildGroup = sourceChildGroup->clone(Entry::CloneNoFlags, Group::CloneNoFlags);
             groupCreated = true;
-            if (m_dryRun) {
-                m_plannedPaths.insert(targetChildGroup,
-                                      plannedPath(context.m_targetGroup) + "/" + targetChildGroup->name());
-            } else {
+            if (!m_dryRun) {
                 moveGroup(targetChildGroup, context.m_targetGroup);
                 TimeInfo timeinfo = targetChildGroup->timeInfo();
                 timeinfo.setLocationChanged(sourceChildGroup->timeInfo().locationChanged());
@@ -376,8 +391,9 @@ Merger::ChangeList Merger::mergeGroup(const MergeContext& context)
                 targetChildGroup->timeInfo().locationChanged() < sourceChildGroup->timeInfo().locationChanged();
             if (locationChanged && targetChildGroup->parent() != context.m_targetGroup) {
                 changes << Change(Change::Type::Moved,
-                                  *sourceChildGroup,
+                                  *targetChildGroup,
                                   tr("Previous location: %1").arg(targetChildGroup->parentGroup()->name()))
+                               .setGroup(originalPath(targetChildGroup))
                                .setTimes(targetChildGroup->timeInfo().lastModificationTime(),
                                          sourceChildGroup->timeInfo().lastModificationTime())
                                .setDecidedBy(Change::DecidedBy::LocationChanged);
@@ -387,16 +403,6 @@ Merger::ChangeList Merger::mergeGroup(const MergeContext& context)
                     timeinfo.setLocationChanged(sourceChildGroup->timeInfo().locationChanged());
                     targetChildGroup->setTimeInfo(timeinfo);
                 }
-            }
-            if (m_dryRun) {
-                // Plan the location and name the real run gives the group, for the paths of its contents
-                const bool moved = locationChanged && targetChildGroup->parent() != context.m_targetGroup;
-                const bool renamed = targetChildGroup->timeInfo().lastModificationTime()
-                                     < sourceChildGroup->timeInfo().lastModificationTime();
-                m_plannedPaths.insert(
-                    targetChildGroup,
-                    plannedPath(moved ? context.m_targetGroup.data() : targetChildGroup->parentGroup()) + "/"
-                        + (renamed ? sourceChildGroup->name() : targetChildGroup->name()));
             }
             changes << resolveGroupConflict(context, sourceChildGroup, targetChildGroup);
         }
@@ -477,7 +483,8 @@ Merger::resolveGroupConflict(const MergeContext& context, const Group* sourceChi
                 targetChildGroup->setTimeInfo(timeInfo);
             },
             tr("Modification time"));
-        changes << Change(Change::Type::Modified, *sourceChildGroup, modifications.join(", "))
+        changes << Change(Change::Type::Modified, *targetChildGroup, modifications.join(", "))
+                       .setGroup(originalPath(targetChildGroup))
                        .setTimes(timeExisting, timeOther)
                        .setDecidedBy(Change::DecidedBy::ModificationTime);
     }
@@ -887,10 +894,12 @@ Merger::ChangeList Merger::mergeDeletions(const MergeContext& context)
         deletions << object;
         if (entry->group()) {
             changes << Change(Change::Type::Deleted, *entry, tr("Explicit deletion"))
+                           .setGroup(originalPath(entry))
                            .setTimes(entry->timeInfo().lastModificationTime(), object.deletionTime)
                            .setDecidedBy(Change::DecidedBy::DeletionTime);
         } else {
             changes << Change(Change::Type::Deleted, *entry, tr("Implicit deletion (e.g. removal of parent group)"))
+                           .setGroup(originalPath(entry))
                            .setTimes(entry->timeInfo().lastModificationTime(), object.deletionTime)
                            .setDecidedBy(Change::DecidedBy::ParentDeleted);
         }
@@ -918,10 +927,12 @@ Merger::ChangeList Merger::mergeDeletions(const MergeContext& context)
         deletions << object;
         if (group->parentGroup()) {
             changes << Change(Change::Type::Deleted, *group, tr("Explicit deletion"))
+                           .setGroup(originalPath(group))
                            .setTimes(group->timeInfo().lastModificationTime(), object.deletionTime)
                            .setDecidedBy(Change::DecidedBy::DeletionTime);
         } else {
             changes << Change(Change::Type::Deleted, *group, tr("Implicit deletion (e.g. removal of parent group)"))
+                           .setGroup(originalPath(group))
                            .setTimes(group->timeInfo().lastModificationTime(), object.deletionTime)
                            .setDecidedBy(Change::DecidedBy::ParentDeleted);
         }

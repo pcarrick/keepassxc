@@ -6824,6 +6824,14 @@ This version is not meant for production use.</source>
         <source>Contents unchanged, incoming older versions added to history</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Renamed to %1, incoming wins (newer), yours goes to history</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Renamed to %1, incoming wins (newer)</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>Merger</name>

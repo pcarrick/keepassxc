@@ -623,6 +623,17 @@ void TestGui::testMergeDialogWarnings()
     TimeInfo movedTime = incomingMoved->timeInfo();
     movedTime.setLocationChanged(day(15));
     incomingMoved->setTimeInfo(movedTime);
+    // A group renamed on incoming: the table shows your name, the outcome the new one
+    auto* family = new Group();
+    family->setUuid(QUuid::createUuid());
+    family->setName("Family");
+    family->setParent(yours->rootGroup());
+    auto* incomingFamily = family->clone(Entry::CloneNoFlags, Group::CloneNoFlags);
+    incomingFamily->setParent(incoming->rootGroup());
+    incomingFamily->setName("Family and friends");
+    TimeInfo familyTime = incomingFamily->timeInfo();
+    familyTime.setLastModificationTime(family->timeInfo().lastModificationTime().addDays(1));
+    incomingFamily->setTimeInfo(familyTime);
 
     MergeDialog dialog(incoming, yours);
     auto* changeTable = dialog.findChild<QTableWidget*>("changeTable");
@@ -645,8 +656,8 @@ void TestGui::testMergeDialogWarnings()
     };
     const int details = columnOf("Details");
     const int outcome = columnOf("Outcome");
-    // Archive is added, then the entry is moved there
-    QCOMPARE(changeTable->rowCount(), 5);
+    // Archive is added, then the entry is moved there; Family is renamed
+    QCOMPARE(changeTable->rowCount(), 6);
 
     const QBrush red(MergeDialog::warningColor());
     const int fullRow = rowOf("Full");
@@ -665,7 +676,23 @@ void TestGui::testMergeDialogWarnings()
              QString("Conflict (same time), yours kept: check manually"));
     QCOMPARE(changeTable->item(replacedRow, outcome)->text(), QString("Incoming wins (newer), yours goes to history"));
     QCOMPARE(changeTable->item(rowOf("Moved"), outcome)->text(), QString("Moved to Archive (incoming move is newer)"));
-    QCOMPARE(changeTable->item(rowOf("Group"), outcome)->text(), QString("Added (not in yours)"));
+    int familyRow = -1;
+    int archiveRow = -1;
+    for (int row = 0; row < changeTable->rowCount(); ++row) {
+        const auto group = changeTable->item(row, columnOf("Group"))->text();
+        if (group.endsWith("/Family")) {
+            familyRow = row;
+        } else if (group.endsWith("/Archive")) {
+            archiveRow = row;
+        }
+    }
+    QVERIFY(familyRow >= 0);
+    QCOMPARE(changeTable->item(familyRow, outcome)->text(),
+             QString("Renamed to Family and friends, incoming wins (newer)"));
+    QVERIFY(archiveRow >= 0);
+    QCOMPARE(changeTable->item(archiveRow, outcome)->text(), QString("Added (not in yours)"));
+    // The moved entry is shown where it is now, in the root group
+    QCOMPARE(changeTable->item(rowOf("Moved"), columnOf("Group"))->text(), yours->rootGroup()->fullPath());
     QVERIFY(changeTable->item(replacedRow, details)->foreground() != red);
 
     // The note above the table is red, and so are the pane's warning line and a conflict's outcome
