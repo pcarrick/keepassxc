@@ -107,6 +107,19 @@ public:
         [[nodiscard]] QString toString() const;
         void merge();
 
+        // Identifies a row for the merge window's checkboxes: an item can have a Moved and a contents row
+        struct Key
+        {
+            QUuid uuid;
+            Type type{Type::Unspecified};
+            bool isGroup{false};
+            bool operator==(const Key& other) const = default;
+        };
+        [[nodiscard]] Key key() const;
+        // Whether the row is ticked unless chosen otherwise: everything a merge did before is ticked,
+        // a same-time conflict (yours kept) is not
+        [[nodiscard]] bool tickedByDefault() const;
+
         bool operator==(const Change& other) const;
         bool operator!=(const Change& other) const;
 
@@ -128,6 +141,10 @@ public:
     using ChangeList = QList<Change>;
 
     ChangeList merge(bool dryRun = false);
+    // The rows ticked (true) or unticked (false) in the merge window; rows not listed keep their default
+    // (Change::tickedByDefault). An unticked row's change isn't made; a ticked conflict takes the incoming
+    // version. The merge still reports every row, so a real merge reports the same rows as its preview
+    void setSelection(const QHash<Change::Key, bool>& ticked);
 
 private:
     struct MergeContext
@@ -179,6 +196,45 @@ private:
     void recordOriginalPaths();
     QString originalPath(const Group* group) const;
     QString originalPath(const Entry* entry) const;
+
+    QHash<Change::Key, bool> m_selection;
+    // Don't log conflict warnings (while working out a row before making the change)
+    bool m_quiet = false;
+    bool isTicked(const Change::Key& key, bool tickedByDefault) const;
+    bool isTicked(const Change& change) const;
+    // Replace yours with a copy of the incoming entry (with both histories); keepYoursInHistory adds
+    // your current version to its history even when both have the same modification time
+    void takeIncoming(const Entry* sourceEntry,
+                      Entry* targetEntry,
+                      Group::MergeMode mergeMethod,
+                      int maxItems,
+                      bool keepYoursInHistory);
+
+    // Makes the merge behave like a dry run for an unticked row's change, until it goes out of scope
+    class SkipScope
+    {
+    public:
+        SkipScope(Merger* merger, bool skip)
+            : m_merger(merger)
+            , m_wasDryRun(merger->m_dryRun)
+        {
+            m_merger->m_dryRun = m_wasDryRun || skip;
+        }
+        ~SkipScope()
+        {
+            m_merger->m_dryRun = m_wasDryRun;
+        }
+        Q_DISABLE_COPY(SkipScope)
+
+    private:
+        Merger* m_merger;
+        bool m_wasDryRun;
+    };
 };
+
+inline size_t qHash(const Merger::Change::Key& key, size_t seed = 0)
+{
+    return qHashMulti(seed, key.uuid, static_cast<int>(key.type), key.isGroup);
+}
 
 #endif // KEEPASSXC_MERGER_H

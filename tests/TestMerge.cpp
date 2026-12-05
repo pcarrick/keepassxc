@@ -746,6 +746,212 @@ void TestMerge::testMergeSameTimeConflictRows()
     QCOMPARE(dbDestination->rootGroup()->findEntryByUuid(entry->uuid())->password(), QString("yours"));
 }
 
+namespace
+{
+    QDateTime testDay(int d)
+    {
+        return QDateTime(QDate(2020, 1, d), QTime(9, 0), QTimeZone::UTC);
+    }
+
+    template <typename T> void setTestTimes(T* item, int modified, int locationChanged)
+    {
+        item->setUpdateTimeinfo(false);
+        TimeInfo timeInfo = item->timeInfo();
+        timeInfo.setLastModificationTime(testDay(modified));
+        timeInfo.setLocationChanged(testDay(locationChanged));
+        item->setTimeInfo(timeInfo);
+    }
+
+    Group* addTestGroup(Group* parent, const QString& name)
+    {
+        auto* group = new Group();
+        group->setUuid(QUuid::createUuid());
+        group->setName(name);
+        group->setParent(parent);
+        setTestTimes(group, 1, 1);
+        return group;
+    }
+
+    Entry* addTestEntry(Group* group, const QString& title, const QString& password)
+    {
+        auto* entry = new Entry();
+        entry->setUuid(QUuid::createUuid());
+        entry->setUpdateTimeinfo(false);
+        entry->setTitle(title);
+        entry->setPassword(password);
+        entry->setGroup(group);
+        setTestTimes(entry, 2, 1);
+        return entry;
+    }
+
+    Merger::ChangeList::const_iterator
+    findRow(const Merger::ChangeList& changes, const QUuid& uuid, Merger::Change::Type type)
+    {
+        return std::find_if(changes.cbegin(), changes.cend(), [&](const Merger::Change& change) {
+            return change.uuid() == uuid && change.type() == type;
+        });
+    }
+} // namespace
+
+/**
+ * Unticked rows are reported but not merged; each row of an item is chosen on its own. With no selection
+ * the merge does what it did before.
+ */
+void TestMerge::testMergeSelection()
+{
+    using Type = Merger::Change::Type;
+    QScopedPointer<Database> dbDestination(new Database());
+    auto* root = dbDestination->rootGroup();
+    auto* home = addTestGroup(root, "Home");
+    auto* archive = addTestGroup(root, "Archive");
+    auto* hobbies = addTestGroup(home, "Hobbies");
+    auto* bank = addTestEntry(home, "Bank", "bank-old");
+    auto* library = addTestEntry(home, "Library", "lib-old");
+    auto* forum = addTestEntry(home, "Forum", "forum");
+
+    QScopedPointer<Database> dbSource(
+        createTestDatabaseStructureClone(dbDestination.data(), Entry::CloneNoFlags, Group::CloneIncludeEntries));
+    auto* sourceRoot = dbSource->rootGroup();
+    auto* sourceHome = sourceRoot->findGroupByUuid(home->uuid());
+    auto* sourceArchive = sourceRoot->findGroupByUuid(archive->uuid());
+    // The cloned groups don't keep their times
+    for (auto* group : {sourceHome, sourceArchive}) {
+        setTestTimes(group, 1, 1);
+    }
+    // Bank: newer password on incoming
+    auto* sourceBank = sourceRoot->findEntryByUuid(bank->uuid());
+    sourceBank->setPassword("bank-new");
+    setTestTimes(sourceBank, 5, 1);
+    // Library: moved to Archive and changed on incoming (two rows)
+    auto* sourceLibrary = sourceRoot->findEntryByUuid(library->uuid());
+    sourceLibrary->setGroup(sourceArchive);
+    sourceLibrary->setPassword("lib-new");
+    setTestTimes(sourceLibrary, 5, 6);
+    // Forum: moved to Archive on incoming
+    auto* sourceForum = sourceRoot->findEntryByUuid(forum->uuid());
+    sourceForum->setGroup(sourceArchive);
+    setTestTimes(sourceForum, 2, 6);
+    // Hobbies: renamed and moved to Archive on incoming
+    auto* sourceHobbies = sourceRoot->findGroupByUuid(hobbies->uuid());
+    sourceHobbies->setParent(sourceArchive);
+    sourceHobbies->setName("Sport");
+    setTestTimes(sourceHobbies, 5, 6);
+    // Added on incoming: an entry, and a group with an entry inside
+    auto* airline = addTestEntry(sourceHome, "Airline", "fly");
+    setTestTimes(airline, 5, 5);
+    auto* travel = addTestGroup(sourceRoot, "Travel");
+    setTestTimes(travel, 5, 5);
+    auto* hotel = addTestEntry(travel, "Hotel", "sleep");
+    setTestTimes(hotel, 5, 5);
+
+    const QUuid bankUuid = bank->uuid();
+    const QUuid libraryUuid = library->uuid();
+
+    const auto preview = Merger(dbSource.data(), dbDestination.data()).merge(true);
+    // Bank, Library (moved + contents), Forum, Hobbies (moved + renamed), Airline, Travel, Hotel
+    QCOMPARE(preview.size(), 9);
+    for (const auto& change : preview) {
+        QVERIFY(change.tickedByDefault());
+    }
+
+    // Untick: Bank's contents, Library's move (its contents stay ticked), Forum's move, Hobbies' rename
+    // (its move stays ticked), the Airline entry, and the Travel group with Hotel inside
+    QHash<Merger::Change::Key, bool> selection;
+    selection.insert({bankUuid, Type::Modified, false}, false);
+    selection.insert({libraryUuid, Type::Moved, false}, false);
+    selection.insert({forum->uuid(), Type::Moved, false}, false);
+    selection.insert({hobbies->uuid(), Type::Modified, true}, false);
+    selection.insert({airline->uuid(), Type::Added, false}, false);
+    selection.insert({travel->uuid(), Type::Added, true}, false);
+    selection.insert({hotel->uuid(), Type::Added, false}, false);
+
+    Merger merger(dbSource.data(), dbDestination.data());
+    merger.setSelection(selection);
+    const auto changes = merger.merge();
+    // Every row is still reported, as in the preview
+    QCOMPARE(changes, preview);
+
+    QCOMPARE(root->findEntryByUuid(bankUuid)->password(), QString("bank-old"));
+    auto* libraryAfter = root->findEntryByUuid(libraryUuid);
+    QCOMPARE(libraryAfter->group(), home);
+    QCOMPARE(libraryAfter->password(), QString("lib-new"));
+    QCOMPARE(forum->group(), home);
+    QCOMPARE(hobbies->parentGroup(), archive);
+    QCOMPARE(hobbies->name(), QString("Hobbies"));
+    QVERIFY(!root->findEntryByUuid(airline->uuid()));
+    QVERIFY(!root->findGroupByUuid(travel->uuid()));
+    QVERIFY(!root->findEntryByUuid(hotel->uuid()));
+
+    // A second merge with everything ticked makes the rest of the changes. Library's move isn't offered
+    // again: taking the incoming contents also took its "location changed" time (as the merge always
+    // did), so the move counts as decided
+    const auto rest = Merger(dbSource.data(), dbDestination.data()).merge();
+    QVERIFY(findRow(rest, bankUuid, Type::Modified) != rest.cend());
+    QVERIFY(findRow(rest, libraryUuid, Type::Moved) == rest.cend());
+    QVERIFY(findRow(rest, libraryUuid, Type::Modified) == rest.cend());
+    QVERIFY(findRow(rest, forum->uuid(), Type::Moved) != rest.cend());
+    QCOMPARE(root->findEntryByUuid(bankUuid)->password(), QString("bank-new"));
+    QCOMPARE(root->findEntryByUuid(libraryUuid)->group(), home);
+    QCOMPARE(forum->group(), archive);
+    QCOMPARE(hobbies->name(), QString("Sport"));
+    QVERIFY(root->findEntryByUuid(hotel->uuid()));
+    QCOMPARE(root->findEntryByUuid(hotel->uuid())->group()->name(), QString("Travel"));
+}
+
+/**
+ * A same-time conflict keeps yours unless its row is ticked; then the incoming version is taken and
+ * yours goes to the history (groups: the incoming settings replace yours).
+ */
+void TestMerge::testMergeSelectionConflicts()
+{
+    using Type = Merger::Change::Type;
+    QScopedPointer<Database> dbDestination(new Database());
+    auto* root = dbDestination->rootGroup();
+    auto* clubs = addTestGroup(root, "Clubs");
+    clubs->setNotes("Thursdays");
+    auto* printer = addTestEntry(root, "Printer", "printer-A");
+
+    QScopedPointer<Database> dbSource(
+        createTestDatabaseStructureClone(dbDestination.data(), Entry::CloneNoFlags, Group::CloneIncludeEntries));
+    auto* sourceClubs = dbSource->rootGroup()->findGroupByUuid(clubs->uuid());
+    sourceClubs->setUpdateTimeinfo(false);
+    sourceClubs->setNotes("Tuesdays");
+    setTestTimes(sourceClubs, 1, 1);
+    auto* sourcePrinter = dbSource->rootGroup()->findEntryByUuid(printer->uuid());
+    sourcePrinter->setUpdateTimeinfo(false);
+    sourcePrinter->setPassword("printer-B");
+    const QUuid printerUuid = printer->uuid();
+
+    const auto preview = Merger(dbSource.data(), dbDestination.data()).merge(true);
+    QCOMPARE(preview.size(), 2);
+    for (const auto& change : preview) {
+        QCOMPARE(change.outcome(), Merger::Change::Outcome::SameTimestampConflict);
+        QVERIFY(!change.tickedByDefault());
+    }
+
+    // Not ticked: yours kept
+    {
+        const auto changes = Merger(dbSource.data(), dbDestination.data()).merge();
+        QCOMPARE(changes, preview);
+        QCOMPARE(clubs->notes(), QString("Thursdays"));
+        QCOMPARE(root->findEntryByUuid(printerUuid)->password(), QString("printer-A"));
+    }
+
+    // Ticked: incoming taken, your version in the history
+    QHash<Merger::Change::Key, bool> selection;
+    selection.insert({clubs->uuid(), Type::Modified, true}, true);
+    selection.insert({printerUuid, Type::Modified, false}, true);
+    Merger merger(dbSource.data(), dbDestination.data());
+    merger.setSelection(selection);
+    const auto changes = merger.merge();
+    QCOMPARE(changes, preview);
+    QCOMPARE(clubs->notes(), QString("Tuesdays"));
+    auto* printerAfter = root->findEntryByUuid(printerUuid);
+    QCOMPARE(printerAfter->password(), QString("printer-B"));
+    QCOMPARE(printerAfter->historyItems().size(), 1);
+    QCOMPARE(printerAfter->historyItems().first()->password(), QString("printer-A"));
+}
+
 void TestMerge::testResolveConflictExisting()
 {
     QScopedPointer<Database> dbDestination(createTestDatabase());

@@ -21,6 +21,7 @@
 #include "core/Metadata.h"
 #include "core/Tools.h"
 
+#include <QScopedValueRollback>
 #include <QSet>
 
 Merger::Change::Change(Type type, QString details)
@@ -63,6 +64,31 @@ bool Merger::Change::operator==(const Merger::Change& other) const
 {
     return m_type == other.m_type && m_group == other.m_group && m_title == other.m_title && m_uuid == other.m_uuid
            && m_details == other.m_details && m_outcome == other.m_outcome;
+}
+
+Merger::Change::Key Merger::Change::key() const
+{
+    return {m_uuid, m_type, m_isGroup};
+}
+
+bool Merger::Change::tickedByDefault() const
+{
+    return m_outcome != Outcome::SameTimestampConflict;
+}
+
+void Merger::setSelection(const QHash<Change::Key, bool>& ticked)
+{
+    m_selection = ticked;
+}
+
+bool Merger::isTicked(const Change::Key& key, bool tickedByDefault) const
+{
+    return m_selection.value(key, tickedByDefault);
+}
+
+bool Merger::isTicked(const Change& change) const
+{
+    return isTicked(change.key(), change.tickedByDefault());
 }
 
 bool Merger::Change::operator!=(const Merger::Change& other) const
@@ -342,7 +368,7 @@ Merger::ChangeList Merger::mergeGroup(const MergeContext& context)
             changes << Change(Change::Type::Added, *sourceEntry)
                            .setTimes({}, sourceEntry->timeInfo().lastModificationTime())
                            .setDecidedBy(Change::DecidedBy::NotInTarget);
-            if (!m_dryRun) {
+            if (!m_dryRun && isTicked(changes.last())) {
                 targetEntry = sourceEntry->clone(Entry::CloneIncludeHistory);
                 moveEntry(targetEntry, context.m_targetGroup);
             }
@@ -358,7 +384,7 @@ Merger::ChangeList Merger::mergeGroup(const MergeContext& context)
                                .setTimes(targetEntry->timeInfo().lastModificationTime(),
                                          sourceEntry->timeInfo().lastModificationTime())
                                .setDecidedBy(Change::DecidedBy::LocationChanged);
-                if (!m_dryRun) {
+                if (!m_dryRun && isTicked(changes.last())) {
                     moveEntry(targetEntry, context.m_targetGroup);
                 }
             }
@@ -375,6 +401,9 @@ Merger::ChangeList Merger::mergeGroup(const MergeContext& context)
     const QList<Group*> sourceChildGroups = context.m_sourceGroup->children();
     for (Group* sourceChildGroup : sourceChildGroups) {
         bool groupCreated = false;
+        // An unticked new group isn't created; its contents are merged like a preview, so their rows
+        // are still reported, but nothing is added
+        bool skipGroup = false;
         Group* targetChildGroup = context.m_targetRootGroup->findGroupByUuid(sourceChildGroup->uuid());
         if (!targetChildGroup) {
             changes
@@ -383,10 +412,11 @@ Merger::ChangeList Merger::mergeGroup(const MergeContext& context)
                           tr("Number of entries in group: %1").arg(QString::number(sourceChildGroup->entries().size())))
                        .setTimes({}, sourceChildGroup->timeInfo().lastModificationTime())
                        .setDecidedBy(Change::DecidedBy::NotInTarget);
+            skipGroup = !isTicked(changes.last());
             // Create the target group, it will be cleaned up later if in dry run mode
             targetChildGroup = sourceChildGroup->clone(Entry::CloneNoFlags, Group::CloneNoFlags);
             groupCreated = true;
-            if (!m_dryRun) {
+            if (!m_dryRun && !skipGroup) {
                 moveGroup(targetChildGroup, context.m_targetGroup);
                 TimeInfo timeinfo = targetChildGroup->timeInfo();
                 timeinfo.setLocationChanged(sourceChildGroup->timeInfo().locationChanged());
@@ -403,7 +433,7 @@ Merger::ChangeList Merger::mergeGroup(const MergeContext& context)
                                .setTimes(targetChildGroup->timeInfo().lastModificationTime(),
                                          sourceChildGroup->timeInfo().lastModificationTime())
                                .setDecidedBy(Change::DecidedBy::LocationChanged);
-                if (!m_dryRun) {
+                if (!m_dryRun && isTicked(changes.last())) {
                     moveGroup(targetChildGroup, context.m_targetGroup);
                     TimeInfo timeinfo = targetChildGroup->timeInfo();
                     timeinfo.setLocationChanged(sourceChildGroup->timeInfo().locationChanged());
@@ -418,10 +448,13 @@ Merger::ChangeList Merger::mergeGroup(const MergeContext& context)
                                 context.m_targetRootGroup,
                                 sourceChildGroup,
                                 targetChildGroup};
-        changes << mergeGroup(subcontext);
-        // Cleanup the temporary target group structure
-        if (m_dryRun && groupCreated) {
-            delete subcontext.m_targetGroup;
+        {
+            SkipScope skip(this, skipGroup);
+            changes << mergeGroup(subcontext);
+            // Cleanup the temporary target group structure
+            if (m_dryRun && groupCreated) {
+                delete subcontext.m_targetGroup;
+            }
         }
     }
     return changes;
@@ -437,7 +470,8 @@ Merger::resolveGroupConflict(const MergeContext& context, const Group* sourceChi
     const QDateTime timeOther = sourceChildGroup->timeInfo().lastModificationTime();
 
     // Same time, different settings: yours is kept and the incoming settings are dropped. Show it as a
-    // conflict, like entries, instead of dropping them silently
+    // conflict, like entries, instead of dropping them silently. A ticked conflict takes the incoming settings
+    bool conflictTicked = false;
     if (timeExisting == timeOther) {
         QStringList differences;
         if (targetChildGroup->name() != sourceChildGroup->name()) {
@@ -459,12 +493,18 @@ Merger::resolveGroupConflict(const MergeContext& context, const Group* sourceChi
                            .setOutcome(Change::Outcome::SameTimestampConflict)
                            .setTimes(timeExisting, timeOther)
                            .setDecidedBy(Change::DecidedBy::ModificationTime);
+            conflictTicked = isTicked(changes.last());
         }
-        return changes;
+        if (!conflictTicked) {
+            return changes;
+        }
     }
 
-    // only if the other group is newer, update the existing one.
-    if (timeExisting < timeOther) {
+    // only if the other group is newer (or a ticked conflict), update the existing one.
+    if (timeExisting < timeOther || conflictTicked) {
+        // An unticked row: report it, change nothing
+        SkipScope skip(this,
+                       !conflictTicked && !isTicked({targetChildGroup->uuid(), Change::Type::Modified, true}, true));
         QStringList modifications;
         auto updateIfNecessary = [&modifications, this](const auto& targetValue,
                                                         const auto& sourceValue,
@@ -516,6 +556,9 @@ Merger::resolveGroupConflict(const MergeContext& context, const Group* sourceChi
                 targetChildGroup->setTimeInfo(timeInfo);
             },
             tr("Modification time"));
+        if (conflictTicked) {
+            return changes;
+        }
         changes << Change(Change::Type::Modified, *targetChildGroup, modifications.join(", "))
                        .setGroup(originalPath(targetChildGroup))
                        .setTimes(timeExisting, timeOther)
@@ -646,13 +689,17 @@ Merger::ChangeList Merger::resolveEntryConflict_MergeHistories(const MergeContex
     // The outcome already says whether history is added, so Details lists only the changed fields
     const auto differences = targetEntry->calculateDifference(sourceEntry);
     const int maxItems = targetEntry->database()->metadata()->historyMaxItems();
+    // Last access time and usage count change when an entry is only opened or copied, so they
+    // don't count as conflicting contents
+    const bool sameContents = comparison != 0
+                              || targetEntry->equals(sourceEntry,
+                                                     CompareItemIgnoreMilliseconds | CompareItemIgnoreHistory
+                                                         | CompareItemIgnoreLocation | CompareItemIgnoreStatistics);
     if (comparison < 0) {
-        Group* currentGroup = targetEntry->group();
-        Entry* clonedEntry = sourceEntry->clone(Entry::CloneIncludeHistory);
         qDebug("Merge %s/%s with alien on top under %s",
                qPrintable(targetEntry->title()),
                qPrintable(sourceEntry->title()),
-               qPrintable(currentGroup->name()));
+               qPrintable(targetEntry->group()->name()));
         changes << Change(Change::Type::Modified,
                           *targetEntry,
                           Change::Outcome::IncomingReplacesCurrent,
@@ -660,22 +707,23 @@ Merger::ChangeList Merger::resolveEntryConflict_MergeHistories(const MergeContex
                        .setTimes(targetEntry->timeInfo().lastModificationTime(),
                                  sourceEntry->timeInfo().lastModificationTime())
                        .setDecidedBy(Change::DecidedBy::ModificationTime);
-        mergeHistory(targetEntry, clonedEntry, mergeMethod, maxItems);
-        eraseEntry(targetEntry);
-        moveEntry(clonedEntry, currentGroup);
+        if (isTicked(changes.last())) {
+            takeIncoming(sourceEntry, targetEntry, mergeMethod, maxItems, false);
+        }
     } else {
         qDebug("Merge %s/%s with local on top/under %s",
                qPrintable(targetEntry->title()),
                qPrintable(sourceEntry->title()),
                qPrintable(targetEntry->group()->name()));
-        // Last access time and usage count change when an entry is only opened or copied, so they
-        // don't count as conflicting contents
-        const bool sameContents = comparison != 0
-                                  || targetEntry->equals(sourceEntry,
-                                                         CompareItemIgnoreMilliseconds | CompareItemIgnoreHistory
-                                                             | CompareItemIgnoreLocation | CompareItemIgnoreStatistics);
+        // Work out the row first, like a preview; then make the change if the row is ticked
         DroppedHistory dropped;
-        const bool changed = mergeHistory(sourceEntry, targetEntry, mergeMethod, maxItems, &dropped);
+        bool changed;
+        {
+            // Quiet: the conflict warnings are logged once, when the change is made below
+            SkipScope preview(this, true);
+            const QScopedValueRollback quiet(m_quiet, true);
+            changed = mergeHistory(sourceEntry, targetEntry, mergeMethod, maxItems, &dropped);
+        }
         if (changed || !sameContents) {
             auto outcome = Change::Outcome::IncomingAddedToHistory;
             if (comparison == 0) {
@@ -692,9 +740,44 @@ Merger::ChangeList Merger::resolveEntryConflict_MergeHistories(const MergeContex
                                      sourceEntry->timeInfo().lastModificationTime())
                            .setDecidedBy(decidedBy)
                            .setDroppedHistory(dropped.target, dropped.source);
+            const bool ticked = isTicked(changes.last());
+            if (outcome == Change::Outcome::SameTimestampConflict) {
+                if (ticked) {
+                    // Take the incoming version; yours has the same time, so add it to the history explicitly
+                    takeIncoming(sourceEntry, targetEntry, mergeMethod, maxItems, true);
+                } else {
+                    // Yours kept; older incoming versions are still added, as before
+                    mergeHistory(sourceEntry, targetEntry, mergeMethod, maxItems);
+                }
+            } else if (ticked) {
+                mergeHistory(sourceEntry, targetEntry, mergeMethod, maxItems);
+            }
         }
     }
     return changes;
+}
+
+void Merger::takeIncoming(const Entry* sourceEntry,
+                          Entry* targetEntry,
+                          Group::MergeMode mergeMethod,
+                          int maxItems,
+                          bool keepYoursInHistory)
+{
+    if (m_dryRun) {
+        return;
+    }
+    Group* currentGroup = targetEntry->group();
+    Entry* clonedEntry = sourceEntry->clone(Entry::CloneIncludeHistory);
+    mergeHistory(targetEntry, clonedEntry, mergeMethod, maxItems);
+    if (keepYoursInHistory) {
+        const bool updateTimeInfo = clonedEntry->canUpdateTimeinfo();
+        clonedEntry->setUpdateTimeinfo(false);
+        clonedEntry->addHistoryItem(targetEntry->clone(Entry::CloneNoFlags));
+        clonedEntry->truncateHistory();
+        clonedEntry->setUpdateTimeinfo(updateTimeInfo);
+    }
+    eraseEntry(targetEntry);
+    moveEntry(clonedEntry, currentGroup);
 }
 
 Merger::ChangeList
@@ -761,7 +844,8 @@ bool Merger::mergeHistory(const Entry* sourceEntry,
     QMap<QDateTime, Entry*> merged;
     for (Entry* historyItem : targetHistoryItems) {
         const QDateTime modificationTime = Clock::serialized(historyItem->timeInfo().lastModificationTime());
-        if (merged.contains(modificationTime) && !merged[modificationTime]->equals(historyItem, IgnoreForHistory)) {
+        if (!m_quiet && merged.contains(modificationTime)
+            && !merged[modificationTime]->equals(historyItem, IgnoreForHistory)) {
             qWarning("Inconsistent history entry of %s[%s] at %s contains conflicting changes - conflict resolution "
                      "may lose data!",
                      qPrintable(sourceEntry->title()),
@@ -773,7 +857,8 @@ bool Merger::mergeHistory(const Entry* sourceEntry,
     for (Entry* historyItem : sourceHistoryItems) {
         // Items with same modification-time changes will be regarded as same (like KeePass2)
         const QDateTime modificationTime = Clock::serialized(historyItem->timeInfo().lastModificationTime());
-        if (merged.contains(modificationTime) && !merged[modificationTime]->equals(historyItem, IgnoreForHistory)) {
+        if (!m_quiet && merged.contains(modificationTime)
+            && !merged[modificationTime]->equals(historyItem, IgnoreForHistory)) {
             qWarning("History entry of %s[%s] at %s contains conflicting changes - conflict resolution may lose data!",
                      qPrintable(sourceEntry->title()),
                      qPrintable(sourceEntry->uuidToHex()),
@@ -790,7 +875,7 @@ bool Merger::mergeHistory(const Entry* sourceEntry,
 
     const QDateTime targetModificationTime = Clock::serialized(targetEntry->timeInfo().lastModificationTime());
     const QDateTime sourceModificationTime = Clock::serialized(sourceEntry->timeInfo().lastModificationTime());
-    if (targetModificationTime == sourceModificationTime
+    if (!m_quiet && targetModificationTime == sourceModificationTime
         && !targetEntry->equals(sourceEntry, IgnoreForHistory | CompareItemIgnoreHistory | CompareItemIgnoreLocation)) {
         qWarning("Entry of %s[%s] contains conflicting changes - conflict resolution may lose data!",
                  qPrintable(sourceEntry->title()),
