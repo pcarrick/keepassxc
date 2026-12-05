@@ -19,11 +19,14 @@
 #include "ui_MergeDialog.h"
 
 #include "core/Clock.h"
+#include "core/Config.h"
 #include "core/Database.h"
 #include "core/Entry.h"
 #include "core/Group.h"
 
 #include <QPushButton>
+#include <QScreen>
+#include <QSet>
 #include <QShortcut>
 
 #include <algorithm>
@@ -82,9 +85,11 @@ namespace
         bool differs = false;
         // Shown even when only differing fields are listed
         bool alwaysShown = false;
-        // Modification time row: the newer side is shown in bold
+        // Time rows: the newer side is shown in bold
         bool yoursNewer = false;
         bool incomingNewer = false;
+        // The field the merge compared to decide this change
+        bool decides = false;
     };
 
     template <typename T>
@@ -114,19 +119,71 @@ namespace
         return rows.last();
     }
 
-    template <typename T> void addModifiedRow(QList<CompareRow>& rows, const T* yours, const T* incoming)
+    // A time row, with the newer side in bold
+    template <typename T>
+    CompareRow& addTimeRow(QList<CompareRow>& rows,
+                           const QString& field,
+                           const T* yours,
+                           const T* incoming,
+                           const std::function<QDateTime(const T*)>& time)
     {
-        auto& row = addCompareRow<T>(rows, MergeDialog::tr("Modified"), yours, incoming, [](const T* item) {
-            return Clock::toString(item->timeInfo().lastModificationTime().toLocalTime());
-        });
-        row.alwaysShown = true;
+        auto& row = addCompareRow<T>(
+            rows, field, yours, incoming, [&time](const T* item) { return Clock::toString(time(item).toLocalTime()); });
         if (yours && incoming) {
-            const auto yoursTime = yours->timeInfo().lastModificationTime();
-            const auto incomingTime = incoming->timeInfo().lastModificationTime();
+            const auto yoursTime = time(yours).toSecsSinceEpoch();
+            const auto incomingTime = time(incoming).toSecsSinceEpoch();
             row.differs = yoursTime != incomingTime;
             row.yoursNewer = yoursTime > incomingTime;
             row.incomingNewer = incomingTime > yoursTime;
         }
+        return row;
+    }
+
+    template <typename T> void addModifiedRow(QList<CompareRow>& rows, const T* yours, const T* incoming)
+    {
+        addTimeRow<T>(rows, MergeDialog::tr("Modified"), yours, incoming, [](const T* item) {
+            return item->timeInfo().lastModificationTime();
+        }).alwaysShown = true;
+    }
+
+    // When the item was last moved; a move is decided by this time, not by the modification time
+    template <typename T> void addLocationChangedRow(QList<CompareRow>& rows, const T* yours, const T* incoming)
+    {
+        addTimeRow<T>(rows, MergeDialog::tr("Location changed"), yours, incoming, [](const T* item) {
+            return item->timeInfo().locationChanged();
+        });
+    }
+
+    // Older versions the incoming entry has that yours doesn't, matched by modification time
+    int newHistoryVersions(const Entry* yours, const Entry* incoming)
+    {
+        if (!yours || !incoming) {
+            return 0;
+        }
+        QSet<qint64> known{yours->timeInfo().lastModificationTime().toSecsSinceEpoch()};
+        for (const auto* item : yours->historyItems()) {
+            known.insert(item->timeInfo().lastModificationTime().toSecsSinceEpoch());
+        }
+        const auto items = incoming->historyItems();
+        return static_cast<int>(std::count_if(items.cbegin(), items.cend(), [&known](const Entry* item) {
+            return !known.contains(item->timeInfo().lastModificationTime().toSecsSinceEpoch());
+        }));
+    }
+
+    // "incoming 21/11/2026 is newer than yours 01/11/2026" and the like, for the decision line
+    QString compareTimes(const QDateTime& yours, const QDateTime& incoming)
+    {
+        const auto yoursText = Clock::toString(yours.toLocalTime());
+        const auto incomingText = Clock::toString(incoming.toLocalTime());
+        const auto yoursSecs = yours.toSecsSinceEpoch();
+        const auto incomingSecs = incoming.toSecsSinceEpoch();
+        if (incomingSecs > yoursSecs) {
+            return MergeDialog::tr("incoming %1 is newer than yours %2").arg(incomingText, yoursText);
+        }
+        if (yoursSecs > incomingSecs) {
+            return MergeDialog::tr("yours %1 is newer than incoming %2").arg(yoursText, incomingText);
+        }
+        return MergeDialog::tr("same time on both sides (%1), yours is kept").arg(yoursText);
     }
 
     template <typename T> QString expiryText(const T* item)
@@ -143,6 +200,7 @@ namespace
         addCompareRow<Entry>(rows, MergeDialog::tr("Group"), yours, incoming, [](const Entry* entry) {
             return entry->group() ? entry->group()->fullPath() : QString();
         });
+        addLocationChangedRow<Entry>(rows, yours, incoming);
         addCompareRow<Entry>(
             rows, MergeDialog::tr("Title"), yours, incoming, [](const Entry* entry) { return entry->title(); });
         addCompareRow<Entry>(
@@ -215,6 +273,7 @@ namespace
             rows, MergeDialog::tr("Name"), yours, incoming, [](const Group* group) { return group->name(); });
         addCompareRow<Group>(
             rows, MergeDialog::tr("Path"), yours, incoming, [](const Group* group) { return group->fullPath(); });
+        addLocationChangedRow<Group>(rows, yours, incoming);
         addCompareRow<Group>(
             rows,
             MergeDialog::tr("Notes"),
@@ -228,8 +287,6 @@ namespace
         return rows;
     }
 
-    // Long notes are cut to their first line; the full text is in the tooltip
-    constexpr int NotesPreviewLength = 80;
     const QString HiddenValue = QString("●").repeated(6);
 } // namespace
 
@@ -243,6 +300,8 @@ MergeDialog::MergeDialog(QSharedPointer<Database> source, QSharedPointer<Databas
     setAttribute(Qt::WA_DeleteOnClose);
     // block input to other windows since other interactions can lead to unexpected merge results
     setWindowModality(Qt::WindowModality::ApplicationModal);
+    // Maximize helps with wide tables and long notes; no minimize, since the dialog blocks the main window
+    setWindowFlag(Qt::WindowMaximizeButtonHint);
 
     m_ui->setupUi(this);
 
@@ -255,6 +314,20 @@ MergeDialog::MergeDialog(QSharedPointer<Database> source, QSharedPointer<Databas
     setupChangeTable();
     updateChangeTable();
     setupComparePane();
+
+    // Open at the size used last time, but never larger than the screen
+    auto size = config()->get(Config::GUI_MergeDialogSize).toSize();
+    if (const auto* screen = parent ? parent->screen() : QGuiApplication::primaryScreen()) {
+        size = size.boundedTo(screen->availableGeometry().size());
+    }
+    if (size.isValid()) {
+        resize(size);
+    }
+
+    // History-only rows can be hidden; sorting moves rows, so hide them again afterwards
+    connect(m_ui->hideHistoryOnlyCheckBox, &QCheckBox::toggled, this, &MergeDialog::applyHistoryOnlyFilter);
+    connect(m_ui->changeTable->model(), &QAbstractItemModel::layoutChanged, this, &MergeDialog::applyHistoryOnlyFilter);
+    applyHistoryOnlyFilter();
 }
 
 MergeDialog::MergeDialog(const Merger::ChangeList& changes, QWidget* parent)
@@ -275,6 +348,7 @@ MergeDialog::MergeDialog(const Merger::ChangeList& changes, QWidget* parent)
     setupChangeTable();
     // Without the databases there is nothing to compare
     m_ui->comparePane->hide();
+    m_ui->hideHistoryOnlyCheckBox->hide();
 }
 
 MergeDialog::~MergeDialog() = default;
@@ -325,6 +399,10 @@ QString MergeDialog::cellValue(const Merger::Change& change, MergeDialogColumns 
     case MergeDialogColumns::Group:
         return change.group();
     case MergeDialogColumns::Title:
+        // Groups have no title: say what the row is, since the Group column alone doesn't show it
+        if (change.isGroup()) {
+            return tr("Group");
+        }
         return change.title();
     case MergeDialogColumns::Uuid:
         if (!change.uuid().isNull()) {
@@ -416,6 +494,12 @@ void MergeDialog::updateChangeTable()
             } else if (column == MergeDialogColumns::SourceTime) {
                 item->setData(SortDateRole, change.sourceTime());
             }
+            // Group rows stand out: their path and the "Group" label are bold
+            if (change.isGroup() && (column == MergeDialogColumns::Group || column == MergeDialogColumns::Title)) {
+                auto font = item->font();
+                font.setBold(true);
+                item->setFont(font);
+            }
             m_ui->changeTable->setItem(row, columnIndex(column), item);
         }
         // Mark the newer of the two modification times in bold
@@ -442,13 +526,17 @@ void MergeDialog::setupComparePane()
     auto* table = m_ui->compareTable;
     table->setColumnCount(4);
     table->setHorizontalHeaderLabels({"", tr("Field"), tr("Yours"), tr("Incoming")});
-    table->horizontalHeaderItem(0)->setToolTip(tr("≠ marks a field that differs"));
+    table->horizontalHeaderItem(0)->setToolTip(
+        tr("▶ marks the field the merge decided by; ≠ marks a field that differs"));
     table->verticalHeader()->setVisible(false);
     table->setShowGrid(false);
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
     table->setSelectionMode(QAbstractItemView::NoSelection);
     table->setFocusPolicy(Qt::NoFocus);
-    table->setWordWrap(false);
+    // Notes are shown in full: long text wraps and the row grows to fit it
+    table->setWordWrap(true);
+    table->verticalHeader()->setSectionResizeMode(QHeaderView::ResizeToContents);
+    table->setVerticalScrollMode(QAbstractItemView::ScrollPerPixel);
     table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
     table->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
     table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
@@ -495,24 +583,91 @@ void MergeDialog::updateComparePane()
     }
 
     QList<CompareRow> rows;
+    // Times of both versions, for the line that says what decided the change
+    QDateTime yoursModified, incomingModified, yoursMoved, incomingMoved;
+    int newVersions = 0;
     const auto uuid = change->uuid();
     if (!uuid.isNull() && m_sourceDatabase && m_targetDatabase) {
         const auto* yoursEntry = m_targetDatabase->rootGroup()->findEntryByUuid(uuid);
         const auto* incomingEntry = m_sourceDatabase->rootGroup()->findEntryByUuid(uuid);
         if (yoursEntry || incomingEntry) {
             rows = compareEntries(yoursEntry, incomingEntry);
+            if (yoursEntry && incomingEntry) {
+                yoursModified = yoursEntry->timeInfo().lastModificationTime();
+                incomingModified = incomingEntry->timeInfo().lastModificationTime();
+                yoursMoved = yoursEntry->timeInfo().locationChanged();
+                incomingMoved = incomingEntry->timeInfo().locationChanged();
+                newVersions = newHistoryVersions(yoursEntry, incomingEntry);
+            }
         } else {
             const Group* yoursGroup = m_targetDatabase->rootGroup()->findGroupByUuid(uuid);
             const Group* incomingGroup = m_sourceDatabase->rootGroup()->findGroupByUuid(uuid);
             if (yoursGroup || incomingGroup) {
                 rows = compareGroups(yoursGroup, incomingGroup);
             }
+            if (yoursGroup && incomingGroup) {
+                yoursModified = yoursGroup->timeInfo().lastModificationTime();
+                incomingModified = incomingGroup->timeInfo().lastModificationTime();
+                yoursMoved = yoursGroup->timeInfo().locationChanged();
+                incomingMoved = incomingGroup->timeInfo().locationChanged();
+            }
+        }
+    }
+
+    // Say which value the merge compared, and mark that field in the grid
+    using DecidedBy = Merger::Change::DecidedBy;
+    QString decision;
+    QString decidingField;
+    switch (change->decidedBy()) {
+    case DecidedBy::ModificationTime:
+        decidingField = tr("Modified");
+        if (yoursModified.isValid() && incomingModified.isValid()) {
+            decision = compareTimes(yoursModified, incomingModified);
+        }
+        break;
+    case DecidedBy::LocationChanged:
+        decidingField = tr("Location changed");
+        if (yoursMoved.isValid() && incomingMoved.isValid()) {
+            decision = compareTimes(yoursMoved, incomingMoved);
+        }
+        break;
+    case DecidedBy::History:
+        decidingField = tr("History");
+        decision = tr("incoming has %n older version(s) you don't have", "", newVersions);
+        break;
+    case DecidedBy::NotInTarget:
+        decision = tr("not in yours");
+        break;
+    case DecidedBy::DeletionTime:
+        decision = tr("deleted on incoming %1, after your last change %2")
+                       .arg(Clock::toString(change->sourceTime().toLocalTime()),
+                            Clock::toString(change->targetTime().toLocalTime()));
+        break;
+    case DecidedBy::ParentDeleted:
+        decision = tr("its group was deleted on incoming");
+        break;
+    case DecidedBy::None:
+        break;
+    }
+    for (auto& row : rows) {
+        if (!decidingField.isEmpty() && row.field == decidingField) {
+            row.decides = true;
+            row.alwaysShown = true;
         }
     }
 
     const auto name = change->title().isEmpty() ? change->group() : change->title();
     const auto summary = change->outcomeString().isEmpty() ? change->typeString() : change->outcomeString();
-    m_ui->compareTitleLabel->setText(QString("<b>%1</b>: %2").arg(name.toHtmlEscaped(), summary.toHtmlEscaped()));
+    auto title = QString("<b>%1</b>: %2").arg(name.toHtmlEscaped(), summary.toHtmlEscaped());
+    if (!decision.isEmpty()) {
+        const auto decidedBy =
+            decidingField.isEmpty()
+                ? tr("Decided by: %1").arg(decision.toHtmlEscaped())
+                : tr("Decided by %1: %2")
+                      .arg(QString("<b>%1</b>").arg(decidingField.toHtmlEscaped()), decision.toHtmlEscaped());
+        title += QString("<br>") + decidedBy;
+    }
+    m_ui->compareTitleLabel->setText(title);
     if (rows.isEmpty()) {
         return;
     }
@@ -523,23 +678,15 @@ void MergeDialog::updateComparePane()
     const bool showPasswords = m_ui->showPasswordsCheckBox->isChecked();
     const bool showNotes = m_ui->showNotesCheckBox->isChecked();
 
-    auto display = [&](const CompareRow& row, const QString& value, QString& toolTip) {
+    auto display = [&](const CompareRow& row, const QString& value) {
         if (value.isEmpty()) {
             return value;
         }
         if (row.kind == CompareRow::Kind::Password && !showPasswords) {
             return HiddenValue;
         }
-        if (row.kind == CompareRow::Kind::Notes) {
-            if (!showNotes) {
-                return HiddenValue;
-            }
-            toolTip = value;
-            auto preview = value.section('\n', 0, 0);
-            if (preview.size() > NotesPreviewLength || preview.size() < value.trimmed().size()) {
-                preview = preview.left(NotesPreviewLength) + QString(" …");
-            }
-            return preview;
+        if (row.kind == CompareRow::Kind::Notes && !showNotes) {
+            return HiddenValue;
         }
         return value;
     };
@@ -555,22 +702,62 @@ void MergeDialog::updateComparePane()
 
         const int index = table->rowCount();
         table->insertRow(index);
-        table->setItem(index, 0, new QTableWidgetItem(row.differs ? QString("≠") : QString()));
-        table->setItem(index, 1, new QTableWidgetItem(row.field));
+        // Top-aligned, so the field name stays next to the start of a long note
+        auto addItem = [&](int column, const QString& text) {
+            auto* item = new QTableWidgetItem(text);
+            item->setTextAlignment(Qt::AlignLeft | Qt::AlignTop);
+            table->setItem(index, column, item);
+            return item;
+        };
+        addItem(0, QString(row.decides ? "▶" : "") + QString(row.differs ? "≠" : ""));
+        auto* fieldItem = addItem(1, row.field);
+        if (row.decides) {
+            auto font = fieldItem->font();
+            font.setBold(true);
+            fieldItem->setFont(font);
+        }
         const QList<std::tuple<int, bool, const QString*, bool>> sides = {
             {2, row.hasYours, &row.yours, row.yoursNewer}, {3, row.hasIncoming, &row.incoming, row.incomingNewer}};
         for (const auto& [column, hasValue, value, newer] : sides) {
-            QString toolTip;
-            auto* item = new QTableWidgetItem(hasValue ? display(row, *value, toolTip) : QString());
-            item->setToolTip(toolTip);
+            auto* item = addItem(column, hasValue ? display(row, *value) : QString());
             if (newer) {
                 auto font = item->font();
                 font.setBold(true);
                 item->setFont(font);
             }
-            table->setItem(index, column, item);
         }
     }
+}
+
+void MergeDialog::applyHistoryOnlyFilter()
+{
+    auto* table = m_ui->changeTable;
+    const bool hideHistoryOnly = m_ui->hideHistoryOnlyCheckBox->isChecked();
+    int historyOnly = 0;
+    for (int row = 0; row < table->rowCount(); ++row) {
+        const auto* item = table->item(row, 0);
+        bool ok = false;
+        const int index = item ? item->data(ChangeIndexRole).toInt(&ok) : -1;
+        const bool isHistoryOnly = ok && index >= 0 && index < m_changes.size()
+                                   && m_changes[index].outcome() == Merger::Change::Outcome::IncomingHistoryOnly;
+        historyOnly += isHistoryOnly ? 1 : 0;
+        const bool hide = isHistoryOnly && hideHistoryOnly;
+        if (hide && item->isSelected()) {
+            table->clearSelection();
+        }
+        table->setRowHidden(row, hide);
+    }
+    m_ui->hideHistoryOnlyCheckBox->setText(tr("Hide history-only changes (%1)").arg(historyOnly));
+    m_ui->hideHistoryOnlyCheckBox->setEnabled(historyOnly > 0);
+}
+
+void MergeDialog::hideEvent(QHideEvent* event)
+{
+    // Remember the size of the merge confirmation; the change list after a merge keeps its default
+    if (m_sourceDatabase) {
+        config()->set(Config::GUI_MergeDialogSize, size());
+    }
+    QDialog::hideEvent(event);
 }
 
 void MergeDialog::performMerge()

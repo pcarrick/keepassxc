@@ -6699,11 +6699,66 @@ This version is not meant for production use.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>≠ marks a field that differs</source>
+        <source>Select a row to compare both versions.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Select a row to compare both versions.</source>
+        <source>Rows where both versions are the same and only older versions (history) are added</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Hide history-only changes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Hide history-only changes (%1)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Location changed</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>incoming %1 is newer than yours %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>yours %1 is newer than incoming %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>same time on both sides (%1), yours is kept</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>▶ marks the field the merge decided by; ≠ marks a field that differs</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>incoming has %n older version(s) you don&apos;t have</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>not in yours</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>deleted on incoming %1, after your last change %2</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>its group was deleted on incoming</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Decided by: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Decided by %1: %2</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

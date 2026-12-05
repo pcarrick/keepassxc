@@ -120,6 +120,7 @@ public:
         GUI_SplitterState,
         GUI_GroupSplitterState,
         GUI_AutoTypeSelectDialogSize,
+        GUI_MergeDialogSize,
         GUI_CheckForUpdatesNextCheck,
 
         Security_ClearClipboard,

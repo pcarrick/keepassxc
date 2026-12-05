@@ -30,6 +30,36 @@ QTEST_GUILESS_MAIN(TestMerge)
 namespace
 {
     MockClock* m_clock = nullptr;
+
+    // Counts the merge's "contains conflicting changes" warnings while it exists
+    class ConflictWarningCounter
+    {
+    public:
+        ConflictWarningCounter()
+        {
+            s_count = 0;
+            s_previous = qInstallMessageHandler(handler);
+        }
+        ~ConflictWarningCounter()
+        {
+            qInstallMessageHandler(s_previous);
+        }
+        int count() const
+        {
+            return s_count;
+        }
+
+    private:
+        static void handler(QtMsgType type, const QMessageLogContext& context, const QString& message)
+        {
+            if (type == QtWarningMsg && message.contains("contains conflicting changes")) {
+                ++s_count;
+            }
+            s_previous(type, context, message);
+        }
+        static inline int s_count = 0;
+        static inline QtMessageHandler s_previous = nullptr;
+    };
 } // namespace
 
 void TestMerge::initTestCase()
@@ -242,6 +272,7 @@ void TestMerge::testMergeOutcome()
         const auto* change = findChange(changes, entrySource->uuid());
         QVERIFY(change);
         QCOMPARE(change->outcome(), Merger::Change::Outcome::IncomingReplacesCurrent);
+        QCOMPARE(change->decidedBy(), Merger::Change::DecidedBy::ModificationTime);
         QVERIFY(!change->outcomeString().isEmpty());
         QVERIFY(change->details().contains("Password"));
         QVERIFY(change->toString().contains(change->outcomeString()));
@@ -342,11 +373,62 @@ void TestMerge::testMergeOutcome()
         entryDestination->setTimeInfo(timeInfo);
         m_clock->advanceSecond(1);
 
+        ConflictWarningCounter warnings;
         const auto changes = Merger(dbSource.data(), dbDestination.data()).merge(true);
         const auto* change = findChange(changes, entrySource->uuid());
         QVERIFY(change);
         QCOMPARE(change->outcome(), Merger::Change::Outcome::IncomingHistoryOnly);
-        QCOMPARE(change->details(), QString("History"));
+        QCOMPARE(change->decidedBy(), Merger::Change::DecidedBy::History);
+        // The outcome says history is added; Details lists only changed fields, and there are none
+        QCOMPARE(change->details(), QString());
+        QCOMPARE(warnings.count(), 0);
+    }
+
+    // Same as above, but the incoming entry was moved twice: the merge moves the current entry first,
+    // so the two previous parent groups differ. That is location information, not a conflict
+    {
+        QScopedPointer<Database> dbDestination(createTestDatabase());
+        QScopedPointer<Database> dbSource(
+            createTestDatabaseStructureClone(dbDestination.data(), Entry::CloneNoFlags, Group::CloneIncludeEntries));
+        Entry* entrySource = dbSource->rootGroup()->findEntryByPath("entry1");
+        Entry* entryDestination = dbDestination->rootGroup()->findEntryByPath("entry1");
+        QVERIFY(entrySource && entryDestination);
+
+        // Moved before the edits, so the moves don't change which version is newer
+        m_clock->advanceSecond(1);
+        entrySource->setGroup(dbSource->rootGroup());
+        m_clock->advanceSecond(1);
+        entrySource->setGroup(dbSource->rootGroup()->findChildByName("group2"));
+
+        m_clock->advanceSecond(1);
+        entrySource->beginUpdate();
+        entrySource->setUsername("same");
+        entrySource->endUpdate();
+
+        m_clock->advanceSecond(1);
+        entrySource->beginUpdate();
+        entrySource->setPassword("same");
+        entrySource->endUpdate();
+        entryDestination->beginUpdate();
+        entryDestination->setUsername("same");
+        entryDestination->setPassword("same");
+        entryDestination->endUpdate();
+
+        m_clock->advanceSecond(1);
+
+        ConflictWarningCounter warnings;
+        const auto changes = Merger(dbSource.data(), dbDestination.data()).merge();
+        const auto* change = findChange(changes, entrySource->uuid());
+        QVERIFY(change);
+        QCOMPARE(change->outcome(), Merger::Change::Outcome::IncomingHistoryOnly);
+        QCOMPARE(entryDestination->group()->name(), QString("group2"));
+        QCOMPARE(warnings.count(), 0);
+        // The move is reported separately and decided by the location changed time
+        const auto moved = std::find_if(changes.cbegin(), changes.cend(), [&](const Merger::Change& c) {
+            return c.uuid() == entrySource->uuid() && c.type() == Merger::Change::Type::Moved;
+        });
+        QVERIFY(moved != changes.cend());
+        QCOMPARE(moved->decidedBy(), Merger::Change::DecidedBy::LocationChanged);
     }
 
     // Added entries carry no outcome
@@ -366,6 +448,7 @@ void TestMerge::testMergeOutcome()
             if (change.uuid() == newEntry->uuid()) {
                 QCOMPARE(change.type(), Merger::Change::Type::Added);
                 QCOMPARE(change.outcome(), Merger::Change::Outcome::None);
+                QCOMPARE(change.decidedBy(), Merger::Change::DecidedBy::NotInTarget);
                 QVERIFY(change.outcomeString().isEmpty());
                 // Only the incoming side has a time
                 QVERIFY(!change.targetTime().isValid());

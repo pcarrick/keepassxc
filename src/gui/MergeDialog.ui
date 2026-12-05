@@ -22,7 +22,35 @@
      <property name="childrenCollapsible">
       <bool>false</bool>
      </property>
-     <widget class="QTableWidget" name="changeTable"/>
+     <widget class="QWidget" name="changePane" native="true">
+      <layout class="QVBoxLayout" name="changePaneLayout">
+       <property name="leftMargin">
+        <number>0</number>
+       </property>
+       <property name="topMargin">
+        <number>0</number>
+       </property>
+       <property name="rightMargin">
+        <number>0</number>
+       </property>
+       <property name="bottomMargin">
+        <number>0</number>
+       </property>
+       <item>
+        <widget class="QTableWidget" name="changeTable"/>
+       </item>
+       <item>
+        <widget class="QCheckBox" name="hideHistoryOnlyCheckBox">
+         <property name="toolTip">
+          <string>Rows where both versions are the same and only older versions (history) are added</string>
+         </property>
+         <property name="text">
+          <string>Hide history-only changes</string>
+         </property>
+        </widget>
+       </item>
+      </layout>
+     </widget>
      <widget class="QWidget" name="comparePane" native="true">
       <layout class="QVBoxLayout" name="comparePaneLayout">
        <property name="leftMargin">

@@ -1614,7 +1614,9 @@ bool EntryData::equals(const EntryData& other, CompareItemOptions options) const
     if (::compare(excludeFromReports, other.excludeFromReports, options) != 0) {
         return false;
     }
-    if (::compare(previousParentGroupUuid, other.previousParentGroupUuid, options) != 0) {
+    // The previous parent group is location information, like the location changed time
+    if (!options.testFlag(CompareItemIgnoreLocation)
+        && ::compare(previousParentGroupUuid, other.previousParentGroupUuid, options) != 0) {
         return false;
     }
 

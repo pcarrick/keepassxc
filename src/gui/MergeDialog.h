@@ -46,6 +46,9 @@ public:
     explicit MergeDialog(const Merger::ChangeList& changes, QWidget* parent = nullptr);
     ~MergeDialog() override;
 
+protected:
+    void hideEvent(QHideEvent* event) override;
+
 signals:
     // Signal will be emitted when a normal merge operation has been performed.
     void databaseMerged(bool databaseChanged);
@@ -79,6 +82,7 @@ private:
     void setupComparePane();
     void onChangeSelected();
     void updateComparePane();
+    void applyHistoryOnlyFilter();
 
     QScopedPointer<Ui::MergeDialog> m_ui;
     QScopedPointer<QMenu> m_headerContextMenu;

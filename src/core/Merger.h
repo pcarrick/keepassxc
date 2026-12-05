@@ -56,6 +56,18 @@ public:
             SameTimestampConflict,
         };
 
+        // The value the merge compared to decide what happens to the item
+        enum class DecidedBy
+        {
+            None,
+            ModificationTime,
+            LocationChanged,
+            History,
+            NotInTarget,
+            DeletionTime,
+            ParentDeleted,
+        };
+
         Change(Type type, QString details);
         Change(Type type, const Group& group, QString details = "");
         Change(Type type, const Entry& entry, QString details = "");
@@ -69,11 +81,15 @@ public:
         [[nodiscard]] const QUuid& uuid() const;
         [[nodiscard]] const QString& details() const;
         [[nodiscard]] Outcome outcome() const;
+        // True when the change is about a group rather than an entry
+        [[nodiscard]] bool isGroup() const;
         // Last modification time on each side (null when that side has no such item);
         // for deletions, the incoming time is the deletion time
         [[nodiscard]] const QDateTime& targetTime() const;
         [[nodiscard]] const QDateTime& sourceTime() const;
         Change& setTimes(const QDateTime& targetTime, const QDateTime& sourceTime);
+        [[nodiscard]] DecidedBy decidedBy() const;
+        Change& setDecidedBy(DecidedBy decidedBy);
         [[nodiscard]] QString outcomeString() const;
 
         [[nodiscard]] QString toString() const;
@@ -89,6 +105,8 @@ public:
         QUuid m_uuid;
         QString m_details;
         Outcome m_outcome{Outcome::None};
+        bool m_isGroup{false};
+        DecidedBy m_decidedBy{DecidedBy::None};
         QDateTime m_targetTime;
         QDateTime m_sourceTime;
     };

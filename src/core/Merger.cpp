@@ -32,6 +32,7 @@ Merger::Change::Change(Type type, const Group& group, QString details)
     , m_group{group.fullPath()}
     , m_uuid{group.uuid()}
     , m_details{std::move(details)}
+    , m_isGroup{true}
 {
 }
 Merger::Change::Change(Type type, const Entry& entry, QString details)
@@ -91,6 +92,11 @@ Merger::Change::Outcome Merger::Change::outcome() const
 {
     return m_outcome;
 }
+
+bool Merger::Change::isGroup() const
+{
+    return m_isGroup;
+}
 const QDateTime& Merger::Change::targetTime() const
 {
     return m_targetTime;
@@ -103,6 +109,17 @@ Merger::Change& Merger::Change::setTimes(const QDateTime& targetTime, const QDat
 {
     m_targetTime = targetTime;
     m_sourceTime = sourceTime;
+    return *this;
+}
+
+Merger::Change::DecidedBy Merger::Change::decidedBy() const
+{
+    return m_decidedBy;
+}
+
+Merger::Change& Merger::Change::setDecidedBy(DecidedBy decidedBy)
+{
+    m_decidedBy = decidedBy;
     return *this;
 }
 
@@ -242,7 +259,8 @@ Merger::ChangeList Merger::mergeGroup(const MergeContext& context)
         if (!targetEntry) {
             // This entry does not exist at all. Create it.
             changes << Change(Change::Type::Added, *sourceEntry)
-                           .setTimes({}, sourceEntry->timeInfo().lastModificationTime());
+                           .setTimes({}, sourceEntry->timeInfo().lastModificationTime())
+                           .setDecidedBy(Change::DecidedBy::NotInTarget);
             if (!m_dryRun) {
                 targetEntry = sourceEntry->clone(Entry::CloneIncludeHistory);
                 moveEntry(targetEntry, context.m_targetGroup);
@@ -256,7 +274,8 @@ Merger::ChangeList Merger::mergeGroup(const MergeContext& context)
                                   *sourceEntry,
                                   tr("Previous location: %1").arg(targetEntry->group()->name()))
                                .setTimes(targetEntry->timeInfo().lastModificationTime(),
-                                         sourceEntry->timeInfo().lastModificationTime());
+                                         sourceEntry->timeInfo().lastModificationTime())
+                               .setDecidedBy(Change::DecidedBy::LocationChanged);
                 if (!m_dryRun) {
                     moveEntry(targetEntry, context.m_targetGroup);
                 }
@@ -275,7 +294,8 @@ Merger::ChangeList Merger::mergeGroup(const MergeContext& context)
                 << Change(Change::Type::Added,
                           *sourceChildGroup,
                           tr("Number of entries in group: %1").arg(QString::number(sourceChildGroup->entries().size())))
-                       .setTimes({}, sourceChildGroup->timeInfo().lastModificationTime());
+                       .setTimes({}, sourceChildGroup->timeInfo().lastModificationTime())
+                       .setDecidedBy(Change::DecidedBy::NotInTarget);
             // Create the target group, it will be cleaned up later if in dry run mode
             targetChildGroup = sourceChildGroup->clone(Entry::CloneNoFlags, Group::CloneNoFlags);
             groupCreated = true;
@@ -293,7 +313,8 @@ Merger::ChangeList Merger::mergeGroup(const MergeContext& context)
                                   *sourceChildGroup,
                                   tr("Previous location: %1").arg(targetChildGroup->name()))
                                .setTimes(targetChildGroup->timeInfo().lastModificationTime(),
-                                         sourceChildGroup->timeInfo().lastModificationTime());
+                                         sourceChildGroup->timeInfo().lastModificationTime())
+                               .setDecidedBy(Change::DecidedBy::LocationChanged);
                 if (!m_dryRun) {
                     moveGroup(targetChildGroup, context.m_targetGroup);
                     TimeInfo timeinfo = targetChildGroup->timeInfo();
@@ -381,7 +402,8 @@ Merger::resolveGroupConflict(const MergeContext& context, const Group* sourceChi
             },
             tr("Modification time"));
         changes << Change(Change::Type::Modified, *sourceChildGroup, modifications.join(", "))
-                       .setTimes(timeExisting, timeOther);
+                       .setTimes(timeExisting, timeOther)
+                       .setDecidedBy(Change::DecidedBy::ModificationTime);
     }
     return changes;
 }
@@ -505,8 +527,8 @@ Merger::ChangeList Merger::resolveEntryConflict_MergeHistories(const MergeContex
     const int comparison = compare(targetEntry->timeInfo().lastModificationTime(),
                                    sourceEntry->timeInfo().lastModificationTime(),
                                    CompareItemIgnoreMilliseconds);
-    auto differences = targetEntry->calculateDifference(sourceEntry);
-    differences += "History";
+    // The outcome already says whether history is added, so Details lists only the changed fields
+    const auto differences = targetEntry->calculateDifference(sourceEntry);
     const int maxItems = targetEntry->database()->metadata()->historyMaxItems();
     if (comparison < 0) {
         Group* currentGroup = targetEntry->group();
@@ -520,7 +542,8 @@ Merger::ChangeList Merger::resolveEntryConflict_MergeHistories(const MergeContex
                           Change::Outcome::IncomingReplacesCurrent,
                           differences.join(", "))
                        .setTimes(targetEntry->timeInfo().lastModificationTime(),
-                                 sourceEntry->timeInfo().lastModificationTime());
+                                 sourceEntry->timeInfo().lastModificationTime())
+                       .setDecidedBy(Change::DecidedBy::ModificationTime);
         mergeHistory(targetEntry, clonedEntry, mergeMethod, maxItems);
         eraseEntry(targetEntry);
         moveEntry(clonedEntry, currentGroup);
@@ -542,9 +565,14 @@ Merger::ChangeList Merger::resolveEntryConflict_MergeHistories(const MergeContex
                 // Same contents: only older versions are added. Different contents: a conflict
                 outcome = sameContents ? Change::Outcome::IncomingHistoryOnly : Change::Outcome::SameTimestampConflict;
             }
+            // History-only rows are decided by the older versions; the others by the modification times
+            const auto decidedBy = outcome == Change::Outcome::IncomingHistoryOnly
+                                       ? Change::DecidedBy::History
+                                       : Change::DecidedBy::ModificationTime;
             changes << Change(Change::Type::Modified, *targetEntry, outcome, differences.join(", "))
                            .setTimes(targetEntry->timeInfo().lastModificationTime(),
-                                     sourceEntry->timeInfo().lastModificationTime());
+                                     sourceEntry->timeInfo().lastModificationTime())
+                           .setDecidedBy(decidedBy);
         }
     }
     return changes;
@@ -569,6 +597,9 @@ bool Merger::mergeHistory(const Entry* sourceEntry,
                           const int maxItems)
 {
     Q_UNUSED(mergeMethod);
+    // Last access time and usage count change whenever an entry is opened or copied, so versions that
+    // differ only in those count as the same version
+    constexpr CompareItemOptions IgnoreForHistory = CompareItemIgnoreMilliseconds | CompareItemIgnoreStatistics;
     const auto targetHistoryItems = targetEntry->historyItems();
     const auto sourceHistoryItems = sourceEntry->historyItems();
     const int comparison = compare(sourceEntry->timeInfo().lastModificationTime(),
@@ -580,8 +611,7 @@ bool Merger::mergeHistory(const Entry* sourceEntry,
     QMap<QDateTime, Entry*> merged;
     for (Entry* historyItem : targetHistoryItems) {
         const QDateTime modificationTime = Clock::serialized(historyItem->timeInfo().lastModificationTime());
-        if (merged.contains(modificationTime)
-            && !merged[modificationTime]->equals(historyItem, CompareItemIgnoreMilliseconds)) {
+        if (merged.contains(modificationTime) && !merged[modificationTime]->equals(historyItem, IgnoreForHistory)) {
             qWarning("Inconsistent history entry of %s[%s] at %s contains conflicting changes - conflict resolution "
                      "may lose data!",
                      qPrintable(sourceEntry->title()),
@@ -593,8 +623,7 @@ bool Merger::mergeHistory(const Entry* sourceEntry,
     for (Entry* historyItem : sourceHistoryItems) {
         // Items with same modification-time changes will be regarded as same (like KeePass2)
         const QDateTime modificationTime = Clock::serialized(historyItem->timeInfo().lastModificationTime());
-        if (merged.contains(modificationTime)
-            && !merged[modificationTime]->equals(historyItem, CompareItemIgnoreMilliseconds)) {
+        if (merged.contains(modificationTime) && !merged[modificationTime]->equals(historyItem, IgnoreForHistory)) {
             qWarning("History entry of %s[%s] at %s contains conflicting changes - conflict resolution may lose data!",
                      qPrintable(sourceEntry->title()),
                      qPrintable(sourceEntry->uuidToHex()),
@@ -612,8 +641,7 @@ bool Merger::mergeHistory(const Entry* sourceEntry,
     const QDateTime targetModificationTime = Clock::serialized(targetEntry->timeInfo().lastModificationTime());
     const QDateTime sourceModificationTime = Clock::serialized(sourceEntry->timeInfo().lastModificationTime());
     if (targetModificationTime == sourceModificationTime
-        && !targetEntry->equals(sourceEntry,
-                                CompareItemIgnoreMilliseconds | CompareItemIgnoreHistory | CompareItemIgnoreLocation)) {
+        && !targetEntry->equals(sourceEntry, IgnoreForHistory | CompareItemIgnoreHistory | CompareItemIgnoreLocation)) {
         qWarning("Entry of %s[%s] contains conflicting changes - conflict resolution may lose data!",
                  qPrintable(sourceEntry->title()),
                  qPrintable(sourceEntry->uuidToHex()));
@@ -645,7 +673,7 @@ bool Merger::mergeHistory(const Entry* sourceEntry,
         if (!oldEntry && !newEntry) {
             continue;
         }
-        if (oldEntry && newEntry && oldEntry->equals(newEntry, CompareItemIgnoreMilliseconds)) {
+        if (oldEntry && newEntry && oldEntry->equals(newEntry, IgnoreForHistory)) {
             continue;
         }
         changed = true;
@@ -724,10 +752,12 @@ Merger::ChangeList Merger::mergeDeletions(const MergeContext& context)
         deletions << object;
         if (entry->group()) {
             changes << Change(Change::Type::Deleted, *entry, tr("Explicit deletion"))
-                           .setTimes(entry->timeInfo().lastModificationTime(), object.deletionTime);
+                           .setTimes(entry->timeInfo().lastModificationTime(), object.deletionTime)
+                           .setDecidedBy(Change::DecidedBy::DeletionTime);
         } else {
             changes << Change(Change::Type::Deleted, *entry, tr("Implicit deletion (e.g. removal of parent group)"))
-                           .setTimes(entry->timeInfo().lastModificationTime(), object.deletionTime);
+                           .setTimes(entry->timeInfo().lastModificationTime(), object.deletionTime)
+                           .setDecidedBy(Change::DecidedBy::ParentDeleted);
         }
         if (!m_dryRun) {
             eraseEntry(entry);
@@ -753,10 +783,12 @@ Merger::ChangeList Merger::mergeDeletions(const MergeContext& context)
         deletions << object;
         if (group->parentGroup()) {
             changes << Change(Change::Type::Deleted, *group, tr("Explicit deletion"))
-                           .setTimes(group->timeInfo().lastModificationTime(), object.deletionTime);
+                           .setTimes(group->timeInfo().lastModificationTime(), object.deletionTime)
+                           .setDecidedBy(Change::DecidedBy::DeletionTime);
         } else {
             changes << Change(Change::Type::Deleted, *group, tr("Implicit deletion (e.g. removal of parent group)"))
-                           .setTimes(group->timeInfo().lastModificationTime(), object.deletionTime);
+                           .setTimes(group->timeInfo().lastModificationTime(), object.deletionTime)
+                           .setDecidedBy(Change::DecidedBy::ParentDeleted);
         }
         if (!m_dryRun) {
             eraseGroup(group);

@@ -382,6 +382,8 @@ void TestGui::testMergeDatabase()
 
     // the change table shows the outcome and both modification times
     auto* changeTable = mergeDialog->findChild<QTableWidget*>("changeTable");
+    QVERIFY(mergeDialog->windowFlags().testFlag(Qt::WindowMaximizeButtonHint));
+    QVERIFY(!mergeDialog->windowFlags().testFlag(Qt::WindowMinimizeButtonHint));
     QVERIFY(changeTable);
     QStringList visibleColumns;
     for (int column = 0; column < changeTable->columnCount(); ++column) {
@@ -423,6 +425,30 @@ void TestGui::testMergeDatabase()
         }
     }
 
+    // history-only rows are shown until the hide checkbox is ticked, and stay hidden after sorting
+    auto* hideHistoryOnly = mergeDialog->findChild<QCheckBox*>("hideHistoryOnlyCheckBox");
+    QVERIFY(hideHistoryOnly);
+    QVERIFY(!hideHistoryOnly->isChecked());
+    QVERIFY(hideHistoryOnly->text().startsWith("Hide history-only changes ("));
+    int outcomeColumn = -1;
+    for (int column = 0; column < changeTable->columnCount(); ++column) {
+        if (changeTable->horizontalHeaderItem(column)->text() == "Outcome") {
+            outcomeColumn = column;
+        }
+    }
+    QVERIFY(outcomeColumn >= 0);
+    for (int row = 0; row < changeTable->rowCount(); ++row) {
+        QVERIFY(!changeTable->isRowHidden(row));
+    }
+    hideHistoryOnly->setChecked(true);
+    changeTable->sortByColumn(outcomeColumn, Qt::AscendingOrder);
+    for (int row = 0; row < changeTable->rowCount(); ++row) {
+        const bool historyOnly =
+            changeTable->item(row, outcomeColumn)->text() == "Current version kept, only history added";
+        QCOMPARE(changeTable->isRowHidden(row), historyOnly);
+    }
+    hideHistoryOnly->setChecked(false);
+
     // selecting a row fills the comparison pane with both versions of that entry
     auto* compareTable = mergeDialog->findChild<QTableWidget*>("compareTable");
     auto* showAllFields = mergeDialog->findChild<QCheckBox*>("showAllFieldsCheckBox");
@@ -449,12 +475,31 @@ void TestGui::testMergeDatabase()
     };
     const QString hidden = QString("\u25cf").repeated(6);
 
+    // group rows say "Group" in the otherwise empty Title column
+    const int groupRow = rowWithText(changeTable, columnOf(changeTable, "Group"), "/NewDatabase/TestExtraGroup");
+    QVERIFY(groupRow >= 0);
+    QCOMPARE(changeTable->item(groupRow, columnOf(changeTable, "Title"))->text(), QString("Group"));
+    QVERIFY(changeTable->item(groupRow, columnOf(changeTable, "Title"))->font().bold());
+    QVERIFY(changeTable->item(groupRow, columnOf(changeTable, "Group"))->font().bold());
+    QVERIFY(!changeTable
+                 ->item(rowWithText(changeTable, columnOf(changeTable, "Title"), "Sample Entry"),
+                        columnOf(changeTable, "Group"))
+                 ->font()
+                 .bold());
+
     const int sampleRow = rowWithText(changeTable, columnOf(changeTable, "Title"), "Sample Entry");
     QVERIFY(sampleRow >= 0);
     changeTable->selectRow(sampleRow);
 
     // only differing fields are listed, plus the modification time
-    QVERIFY(rowWithText(compareTable, 1, "Modified") >= 0);
+    // the modified time decided this row: it is marked and named in the heading
+    const int modifiedRow = rowWithText(compareTable, 1, "Modified");
+    QVERIFY(modifiedRow >= 0);
+    QVERIFY(compareTable->item(modifiedRow, 0)->text().startsWith("\u25b6"));
+    QVERIFY(compareTable->item(modifiedRow, 1)->font().bold());
+    auto* compareTitle = mergeDialog->findChild<QLabel*>("compareTitleLabel");
+    QVERIFY(compareTitle);
+    QVERIFY(compareTitle->text().contains("Decided by <b>Modified</b>"));
     const int totpRow = rowWithText(compareTable, 1, "TOTP");
     QVERIFY(totpRow >= 0);
     QCOMPARE(compareTable->item(totpRow, 0)->text(), QString("\u2260"));
@@ -488,14 +533,19 @@ void TestGui::testMergeDatabase()
     QVERIFY(titleRow >= 0);
     QCOMPARE(compareTable->item(titleRow, 2)->text(), QString());
     QCOMPARE(compareTable->item(titleRow, 3)->text(), QString("pc"));
+    QVERIFY(compareTitle->text().contains("Decided by: not in yours"));
 
     changeTable->selectRow(rowWithText(changeTable, columnOf(changeTable, "Title"), "Sample Entry"));
     passwordRow = rowWithText(compareTable, 1, "Password");
     QCOMPARE(compareTable->item(passwordRow, 2)->text(), hidden);
 
+    // the dialog remembers its size for the next merge
+    mergeDialog->resize(700, 500);
+    const auto mergeDialogSize = mergeDialog->size();
     QTest::keyClick(mergeDialog, Qt::Key_Enter);
 
     QTRY_COMPARE(dbMergeSpy.count(), 1);
+    QCOMPARE(config()->get(Config::GUI_MergeDialogSize).toSize(), mergeDialogSize);
     QTRY_VERIFY(m_tabWidget->tabText(m_tabWidget->currentIndex()).contains("*"));
 
     m_db = m_tabWidget->currentDatabaseWidget()->database();
