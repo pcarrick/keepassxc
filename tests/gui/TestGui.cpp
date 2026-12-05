@@ -46,6 +46,7 @@
 #include "gui/DatabaseTabWidget.h"
 #include "gui/EntryPreviewWidget.h"
 #include "gui/FileDialog.h"
+#include "gui/MergeDialog.h"
 #include "gui/MessageBox.h"
 #include "gui/PasswordGeneratorWidget.h"
 #include "gui/PasswordWidget.h"
@@ -561,6 +562,102 @@ void TestGui::testMergeDatabase()
     QCOMPARE(m_db->rootGroup()->children().at(6)->entries().size(), 1);
     // the General group contains one entry merged from the other db
     QCOMPARE(m_db->rootGroup()->findChildByName("General")->entries().size(), 1);
+}
+
+void TestGui::testMergeDialogWarnings()
+{
+    // A history limit warning and a conflict are red; other rows aren't
+    auto day = [](int d) { return QDateTime(QDate(2020, 1, d), QTime(9, 0), QTimeZone::UTC); };
+    auto addEntry =
+        [&](Database* db, const QUuid& uuid, const QString& title, int modified, const QList<int>& history) {
+            auto* entry = new Entry();
+            entry->setUpdateTimeinfo(false);
+            entry->setUuid(uuid);
+            entry->setGroup(db->rootGroup());
+            for (int d : history) {
+                auto* version = new Entry();
+                version->setUpdateTimeinfo(false);
+                version->setUuid(uuid);
+                version->setTitle(title);
+                version->setPassword(QString("version %1").arg(d));
+                TimeInfo versionTime;
+                versionTime.setLastModificationTime(day(d));
+                version->setTimeInfo(versionTime);
+                entry->addHistoryItem(version);
+            }
+            entry->setTitle(title);
+            entry->setPassword(QString("%1 %2").arg(db->metadata()->name()).arg(modified));
+            TimeInfo timeInfo;
+            timeInfo.setLastModificationTime(day(modified));
+            timeInfo.setLocationChanged(day(1));
+            entry->setTimeInfo(timeInfo);
+        };
+    QSharedPointer<Database> yours(new Database());
+    QSharedPointer<Database> incoming(new Database());
+    yours->metadata()->setName("yours");
+    incoming->metadata()->setName("incoming");
+    yours->metadata()->setHistoryMaxItems(2);
+    const auto full = QUuid::createUuid();
+    const auto conflict = QUuid::createUuid();
+    const auto replaced = QUuid::createUuid();
+    // Yours is newer; the history holds two versions (8th, 10th), so your 1st and 6th and the incoming 5th go
+    addEntry(yours.data(), full, "Full", 20, {1, 6});
+    addEntry(incoming.data(), full, "Full", 10, {5, 8});
+    // Same time, different passwords, and an incoming older version: a conflict row
+    addEntry(yours.data(), conflict, "Conflict", 10, {});
+    addEntry(incoming.data(), conflict, "Conflict", 10, {3});
+    // Incoming is newer and replaces yours: no warning
+    addEntry(yours.data(), replaced, "Replaced", 10, {});
+    addEntry(incoming.data(), replaced, "Replaced", 20, {});
+
+    MergeDialog dialog(incoming, yours);
+    auto* changeTable = dialog.findChild<QTableWidget*>("changeTable");
+    QVERIFY(changeTable);
+    auto columnOf = [&](const QString& name) {
+        for (int column = 0; column < changeTable->columnCount(); ++column) {
+            if (changeTable->horizontalHeaderItem(column)->text() == name) {
+                return column;
+            }
+        }
+        return -1;
+    };
+    auto rowOf = [&](const QString& title) {
+        for (int row = 0; row < changeTable->rowCount(); ++row) {
+            if (changeTable->item(row, columnOf("Title"))->text() == title) {
+                return row;
+            }
+        }
+        return -1;
+    };
+    const int details = columnOf("Details");
+    const int outcome = columnOf("Outcome");
+    QCOMPARE(changeTable->rowCount(), 3);
+
+    const QBrush red(MergeDialog::warningColor());
+    const int fullRow = rowOf("Full");
+    QVERIFY(changeTable->item(fullRow, details)->text().contains("History limit: 2 of your and 1 incoming"));
+    QCOMPARE(changeTable->item(fullRow, details)->foreground(), red);
+    QVERIFY(changeTable->item(fullRow, outcome)->foreground() != red);
+    const int conflictRow = rowOf("Conflict");
+    QCOMPARE(changeTable->item(conflictRow, outcome)->foreground(), red);
+    QVERIFY(changeTable->item(conflictRow, details)->foreground() != red);
+    const int replacedRow = rowOf("Replaced");
+    QVERIFY(changeTable->item(replacedRow, outcome)->foreground() != red);
+    QVERIFY(changeTable->item(replacedRow, details)->foreground() != red);
+
+    // The note above the table is red, and so are the pane's warning line and a conflict's outcome
+    const auto redName = MergeDialog::warningColor().name();
+    auto* historyLimitLabel = dialog.findChild<QLabel*>("historyLimitLabel");
+    QVERIFY(!historyLimitLabel->isHidden());
+    QVERIFY(historyLimitLabel->styleSheet().contains(redName));
+    auto* compareTitle = dialog.findChild<QLabel*>("compareTitleLabel");
+    QVERIFY(compareTitle);
+    changeTable->selectRow(fullRow);
+    QVERIFY(compareTitle->text().contains(QString("<span style=\"color: %1\">⚠ History limit").arg(redName)));
+    changeTable->selectRow(conflictRow);
+    QVERIFY(compareTitle->text().contains(QString("<span style=\"color: %1\">").arg(redName)));
+    changeTable->selectRow(replacedRow);
+    QVERIFY(!compareTitle->text().contains(redName));
 }
 
 void TestGui::prepareAndTriggerRemoteSync()

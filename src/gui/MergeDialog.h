@@ -46,6 +46,9 @@ public:
     explicit MergeDialog(const Merger::ChangeList& changes, QWidget* parent = nullptr);
     ~MergeDialog() override;
 
+    // The color of warnings: the history limit warning and conflicts
+    static QColor warningColor();
+
 protected:
     void hideEvent(QHideEvent* event) override;
 

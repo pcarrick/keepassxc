@@ -24,6 +24,7 @@
 #include "core/Entry.h"
 #include "core/Group.h"
 #include "core/Metadata.h"
+#include "gui/styles/StateColorPalette.h"
 
 #include <QPushButton>
 #include <QScreen>
@@ -395,6 +396,12 @@ QString MergeDialog::columnName(MergeDialogColumns column)
     return {};
 }
 
+// Red, from the theme's error color, so it stays readable in light and dark themes
+QColor MergeDialog::warningColor()
+{
+    return StateColorPalette().color(StateColorPalette::ColorRole::Error);
+}
+
 QString MergeDialog::cellValue(const Merger::Change& change, MergeDialogColumns column)
 {
     switch (column) {
@@ -509,6 +516,12 @@ void MergeDialog::updateChangeTable()
                 font.setBold(true);
                 item->setFont(font);
             }
+            // Warnings are red: the history limit warning in Details, and a conflict's outcome
+            if ((column == MergeDialogColumns::Details && !change.droppedHistoryString().isEmpty())
+                || (column == MergeDialogColumns::Outcome
+                    && change.outcome() == Merger::Change::Outcome::SameTimestampConflict)) {
+                item->setForeground(warningColor());
+            }
             m_ui->changeTable->setItem(row, columnIndex(column), item);
         }
         // Mark the newer of the two modification times in bold
@@ -531,6 +544,7 @@ void MergeDialog::updateChangeTable()
                                         "You can raise the limit in Database Settings → General before merging.",
                                         "",
                                         static_cast<int>(lossy)));
+    m_ui->historyLimitLabel->setStyleSheet(QString("color: %1;").arg(warningColor().name()));
     m_ui->historyLimitLabel->setVisible(lossy > 0);
 
     // Start in merge order; clicking a column header sorts by it
@@ -677,7 +691,11 @@ void MergeDialog::updateComparePane()
 
     const auto name = change->title().isEmpty() ? change->group() : change->title();
     const auto summary = change->outcomeString().isEmpty() ? change->typeString() : change->outcomeString();
-    auto title = QString("<b>%1</b>: %2").arg(name.toHtmlEscaped(), summary.toHtmlEscaped());
+    auto summaryHtml = summary.toHtmlEscaped();
+    if (change->outcome() == Merger::Change::Outcome::SameTimestampConflict) {
+        summaryHtml = QString("<span style=\"color: %1\">%2</span>").arg(warningColor().name(), summaryHtml);
+    }
+    auto title = QString("<b>%1</b>: %2").arg(name.toHtmlEscaped(), summaryHtml);
     if (!decision.isEmpty()) {
         const auto decidedBy =
             decidingField.isEmpty()
@@ -698,7 +716,7 @@ void MergeDialog::updateComparePane()
             warning += QString(" ")
                        + tr("(limit: %1, %2 per entry; Database Settings → General)").arg(items, size).toHtmlEscaped();
         }
-        title += QString("<br>") + warning;
+        title += QString("<br><span style=\"color: %1\">%2</span>").arg(warningColor().name(), warning);
     }
     m_ui->compareTitleLabel->setText(title);
     if (rows.isEmpty()) {
