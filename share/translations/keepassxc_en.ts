@@ -6793,10 +6793,6 @@ This version is not meant for production use.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>No change, incoming older versions added to history</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Conflict (same time), yours kept: check manually</source>
         <translation type="unfinished"></translation>
     </message>
@@ -6822,6 +6818,10 @@ This version is not meant for production use.</source>
     </message>
     <message>
         <source>Deleted (incoming deletion is newer)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Contents unchanged, incoming older versions added to history</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

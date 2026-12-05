@@ -449,8 +449,8 @@ void TestGui::testMergeDatabase()
     hideHistoryOnly->setChecked(true);
     changeTable->sortByColumn(outcomeColumn, Qt::AscendingOrder);
     for (int row = 0; row < changeTable->rowCount(); ++row) {
-        const bool historyOnly =
-            changeTable->item(row, outcomeColumn)->text() == "No change, incoming older versions added to history";
+        const bool historyOnly = changeTable->item(row, outcomeColumn)->text()
+                                 == "Contents unchanged, incoming older versions added to history";
         QCOMPARE(changeTable->isRowHidden(row), historyOnly);
     }
     hideHistoryOnly->setChecked(false);
