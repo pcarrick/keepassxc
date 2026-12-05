@@ -425,6 +425,11 @@ void TestGui::testMergeDatabase()
         }
     }
 
+    // the test data's histories have room, so there is no history limit warning
+    auto* historyLimitLabel = mergeDialog->findChild<QLabel*>("historyLimitLabel");
+    QVERIFY(historyLimitLabel);
+    QVERIFY(historyLimitLabel->isHidden());
+
     // history-only rows are shown until the hide checkbox is ticked, and stay hidden after sorting
     auto* hideHistoryOnly = mergeDialog->findChild<QCheckBox*>("hideHistoryOnlyCheckBox");
     QVERIFY(hideHistoryOnly);

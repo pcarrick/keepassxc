@@ -21,6 +21,8 @@
 #include "core/Metadata.h"
 #include "core/Tools.h"
 
+#include <QSet>
+
 Merger::Change::Change(Type type, QString details)
     : m_type{type}
     , m_details{std::move(details)}
@@ -123,6 +125,39 @@ Merger::Change& Merger::Change::setDecidedBy(DecidedBy decidedBy)
     return *this;
 }
 
+int Merger::Change::droppedTargetHistory() const
+{
+    return m_droppedTargetHistory;
+}
+
+int Merger::Change::droppedSourceHistory() const
+{
+    return m_droppedSourceHistory;
+}
+
+Merger::Change& Merger::Change::setDroppedHistory(int target, int source)
+{
+    m_droppedTargetHistory = target;
+    m_droppedSourceHistory = source;
+    return *this;
+}
+
+QString Merger::Change::droppedHistoryString() const
+{
+    if (m_droppedTargetHistory > 0 && m_droppedSourceHistory > 0) {
+        return tr("History limit: %1 of your and %2 incoming older versions will be dropped")
+            .arg(m_droppedTargetHistory)
+            .arg(m_droppedSourceHistory);
+    }
+    if (m_droppedTargetHistory > 0) {
+        return tr("History limit: %n of your older version(s) will be dropped", "", m_droppedTargetHistory);
+    }
+    if (m_droppedSourceHistory > 0) {
+        return tr("History limit: %n incoming older version(s) will be dropped", "", m_droppedSourceHistory);
+    }
+    return {};
+}
+
 QString Merger::Change::outcomeString() const
 {
     switch (m_outcome) {
@@ -181,6 +216,9 @@ QString Merger::Change::toString() const
     }
     if (m_outcome != Outcome::None) {
         notes << outcomeString();
+    }
+    if (const auto dropped = droppedHistoryString(); !dropped.isEmpty()) {
+        notes << dropped;
     }
     if (!notes.isEmpty()) {
         result += QString(" (%1)").arg(notes.join("; "));
@@ -552,7 +590,8 @@ Merger::ChangeList Merger::resolveEntryConflict_MergeHistories(const MergeContex
                qPrintable(targetEntry->title()),
                qPrintable(sourceEntry->title()),
                qPrintable(targetEntry->group()->name()));
-        const bool changed = mergeHistory(sourceEntry, targetEntry, mergeMethod, maxItems);
+        DroppedHistory dropped;
+        const bool changed = mergeHistory(sourceEntry, targetEntry, mergeMethod, maxItems, &dropped);
         if (changed) {
             // Last access time and usage count change when an entry is only opened or copied, so they
             // don't count as conflicting contents
@@ -572,7 +611,8 @@ Merger::ChangeList Merger::resolveEntryConflict_MergeHistories(const MergeContex
             changes << Change(Change::Type::Modified, *targetEntry, outcome, differences.join(", "))
                            .setTimes(targetEntry->timeInfo().lastModificationTime(),
                                      sourceEntry->timeInfo().lastModificationTime())
-                           .setDecidedBy(decidedBy);
+                           .setDecidedBy(decidedBy)
+                           .setDroppedHistory(dropped.target, dropped.source);
         }
     }
     return changes;
@@ -591,10 +631,41 @@ Merger::resolveEntryConflict(const MergeContext& context, const Entry* sourceEnt
     return resolveEntryConflict_MergeHistories(context, sourceEntry, targetEntry, mergeMode);
 }
 
+namespace
+{
+    // The versions Entry::truncateHistory() would remove from a history (oldest first), without removing them
+    QSet<const Entry*> droppedByHistoryLimits(const QList<Entry*>& history, int maxItems, int maxSize)
+    {
+        QSet<const Entry*> dropped;
+        QList<const Entry*> kept;
+        int count = 0;
+        for (auto it = history.crbegin(); it != history.crend(); ++it) {
+            if (maxItems > -1 && ++count > maxItems) {
+                dropped.insert(*it);
+            } else {
+                kept.prepend(*it);
+            }
+        }
+        if (maxSize > -1) {
+            int size = 0;
+            for (auto it = kept.crbegin(); it != kept.crend(); ++it) {
+                if (size <= maxSize) {
+                    size += (*it)->size();
+                }
+                if (size > maxSize) {
+                    dropped.insert(*it);
+                }
+            }
+        }
+        return dropped;
+    }
+} // namespace
+
 bool Merger::mergeHistory(const Entry* sourceEntry,
                           Entry* targetEntry,
                           Group::MergeMode mergeMethod,
-                          const int maxItems)
+                          const int maxItems,
+                          DroppedHistory* dropped)
 {
     Q_UNUSED(mergeMethod);
     // Last access time and usage count change whenever an entry is opened or copied, so versions that
@@ -682,6 +753,32 @@ bool Merger::mergeHistory(const Entry* sourceEntry,
     if (!changed) {
         qDeleteAll(updatedHistoryItems);
         return false;
+    }
+    // Predict what the history limits will drop (the same in a dry run). Versions the current history
+    // would lose anyway, e.g. after the limits were lowered, aren't caused by the merge and don't count
+    if (dropped && targetEntry->database()) {
+        const auto* metadata = targetEntry->database()->metadata();
+        const auto droppedNow =
+            droppedByHistoryLimits(updatedHistoryItems, metadata->historyMaxItems(), metadata->historyMaxSize());
+        const auto droppedAnyway =
+            droppedByHistoryLimits(targetHistoryItems, metadata->historyMaxItems(), metadata->historyMaxSize());
+        QSet<QDateTime> targetTimes;
+        QSet<QDateTime> droppedAnywayTimes;
+        for (const Entry* item : targetHistoryItems) {
+            const auto time = Clock::serialized(item->timeInfo().lastModificationTime());
+            targetTimes.insert(time);
+            if (droppedAnyway.contains(item)) {
+                droppedAnywayTimes.insert(time);
+            }
+        }
+        for (const Entry* item : droppedNow) {
+            const auto time = Clock::serialized(item->timeInfo().lastModificationTime());
+            if (!targetTimes.contains(time)) {
+                ++dropped->source;
+            } else if (!droppedAnywayTimes.contains(time)) {
+                ++dropped->target;
+            }
+        }
     }
     if (!m_dryRun) {
         // We need to prevent any modification to the database since every change should be tracked either

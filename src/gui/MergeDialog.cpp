@@ -23,6 +23,7 @@
 #include "core/Database.h"
 #include "core/Entry.h"
 #include "core/Group.h"
+#include "core/Metadata.h"
 
 #include <QPushButton>
 #include <QScreen>
@@ -349,6 +350,7 @@ MergeDialog::MergeDialog(const Merger::ChangeList& changes, QWidget* parent)
     // Without the databases there is nothing to compare
     m_ui->comparePane->hide();
     m_ui->hideHistoryOnlyCheckBox->hide();
+    m_ui->historyLimitLabel->hide();
 }
 
 MergeDialog::~MergeDialog() = default;
@@ -423,8 +425,15 @@ QString MergeDialog::cellValue(const Merger::Change& change, MergeDialogColumns 
             return Clock::toString(change.sourceTime().toLocalTime());
         }
         break;
-    case MergeDialogColumns::Details:
-        return change.details();
+    case MergeDialogColumns::Details: {
+        // Warn in the row when the history limits drop older versions
+        const auto dropped = change.droppedHistoryString();
+        if (dropped.isEmpty()) {
+            return change.details();
+        }
+        return change.details().isEmpty() ? QString("⚠ %1").arg(dropped)
+                                          : QString("%1; ⚠ %2").arg(change.details(), dropped);
+    }
     }
     return {};
 }
@@ -513,6 +522,16 @@ void MergeDialog::updateChangeTable()
             item->setFont(font);
         }
     }
+
+    // Summary above the table when the history limits drop older versions
+    const auto lossy = std::count_if(m_changes.cbegin(), m_changes.cend(), [](const Merger::Change& change) {
+        return change.droppedTargetHistory() > 0 || change.droppedSourceHistory() > 0;
+    });
+    m_ui->historyLimitLabel->setText(tr("⚠ %n entry(s) will lose older versions because of the history limit. "
+                                        "You can raise the limit in Database Settings → General before merging.",
+                                        "",
+                                        static_cast<int>(lossy)));
+    m_ui->historyLimitLabel->setVisible(lossy > 0);
 
     // Start in merge order; clicking a column header sorts by it
     m_ui->changeTable->horizontalHeader()->setSortIndicator(-1, Qt::AscendingOrder);
@@ -666,6 +685,20 @@ void MergeDialog::updateComparePane()
                 : tr("Decided by %1: %2")
                       .arg(QString("<b>%1</b>").arg(decidingField.toHtmlEscaped()), decision.toHtmlEscaped());
         title += QString("<br>") + decidedBy;
+    }
+    if (const auto dropped = change->droppedHistoryString(); !dropped.isEmpty()) {
+        const auto* metadata = m_targetDatabase ? m_targetDatabase->metadata() : nullptr;
+        auto warning = QString("⚠ %1").arg(dropped.toHtmlEscaped());
+        if (metadata) {
+            const auto maxItems = metadata->historyMaxItems();
+            const auto maxSize = metadata->historyMaxSize();
+            const auto items = maxItems > -1 ? tr("%n version(s)", "", maxItems) : tr("unlimited versions");
+            const auto size =
+                maxSize > -1 ? tr("%1 MiB").arg(maxSize / (1024.0 * 1024.0), 0, 'f', 1) : tr("unlimited size");
+            warning += QString(" ")
+                       + tr("(limit: %1, %2 per entry; Database Settings → General)").arg(items, size).toHtmlEscaped();
+        }
+        title += QString("<br>") + warning;
     }
     m_ui->compareTitleLabel->setText(title);
     if (rows.isEmpty()) {

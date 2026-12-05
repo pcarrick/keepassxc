@@ -6761,6 +6761,29 @@ This version is not meant for production use.</source>
         <source>Decided by %1: %2</source>
         <translation type="unfinished"></translation>
     </message>
+    <message numerus="yes">
+        <source>⚠ %n entry(s) will lose older versions because of the history limit. You can raise the limit in Database Settings → General before merging.</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>unlimited versions</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 MiB</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>unlimited size</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>(limit: %1, %2 per entry; Database Settings → General)</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>Merger</name>
@@ -6851,6 +6874,24 @@ This version is not meant for production use.</source>
     <message>
         <source>Current version kept, only history added</source>
         <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>History limit: %1 of your and %2 incoming older versions will be dropped</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message numerus="yes">
+        <source>History limit: %n of your older version(s) will be dropped</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>History limit: %n incoming older version(s) will be dropped</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
     </message>
 </context>
 <context>

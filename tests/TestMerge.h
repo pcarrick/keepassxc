@@ -33,6 +33,7 @@ private slots:
     void testMergeCustomData();
     void testResolveConflictNewer();
     void testMergeOutcome();
+    void testMergeHistoryLimit();
     void testResolveConflictExisting();
     void testResolveGroupConflictOlder();
     void testMergeNotModified();

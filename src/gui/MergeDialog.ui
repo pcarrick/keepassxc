@@ -37,6 +37,13 @@
         <number>0</number>
        </property>
        <item>
+        <widget class="QLabel" name="historyLimitLabel">
+         <property name="wordWrap">
+          <bool>true</bool>
+         </property>
+        </widget>
+       </item>
+       <item>
         <widget class="QTableWidget" name="changeTable"/>
        </item>
        <item>

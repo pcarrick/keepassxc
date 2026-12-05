@@ -90,6 +90,13 @@ public:
         Change& setTimes(const QDateTime& targetTime, const QDateTime& sourceTime);
         [[nodiscard]] DecidedBy decidedBy() const;
         Change& setDecidedBy(DecidedBy decidedBy);
+        // Older versions the history limits (Database Settings) drop because of this merge,
+        // from the current (target) and the incoming (source) side
+        [[nodiscard]] int droppedTargetHistory() const;
+        [[nodiscard]] int droppedSourceHistory() const;
+        Change& setDroppedHistory(int target, int source);
+        // Warning text when older versions are dropped, empty otherwise
+        [[nodiscard]] QString droppedHistoryString() const;
         [[nodiscard]] QString outcomeString() const;
 
         [[nodiscard]] QString toString() const;
@@ -107,6 +114,8 @@ public:
         Outcome m_outcome{Outcome::None};
         bool m_isGroup{false};
         DecidedBy m_decidedBy{DecidedBy::None};
+        int m_droppedTargetHistory{0};
+        int m_droppedSourceHistory{0};
         QDateTime m_targetTime;
         QDateTime m_sourceTime;
     };
@@ -129,7 +138,17 @@ private:
     ChangeList mergeGroup(const MergeContext& context);
     ChangeList mergeDeletions(const MergeContext& context);
     ChangeList mergeMetadata(const MergeContext& context);
-    bool mergeHistory(const Entry* sourceEntry, Entry* targetEntry, Group::MergeMode mergeMethod, const int maxItems);
+    // Versions dropped by the history limits because of a merge
+    struct DroppedHistory
+    {
+        int target = 0;
+        int source = 0;
+    };
+    bool mergeHistory(const Entry* sourceEntry,
+                      Entry* targetEntry,
+                      Group::MergeMode mergeMethod,
+                      const int maxItems,
+                      DroppedHistory* dropped = nullptr);
     void moveEntry(Entry* entry, Group* targetGroup);
     void moveGroup(Group* group, Group* targetGroup);
     // remove an entry without a trace in the deletedObjects - needed for elimination of cloned entries

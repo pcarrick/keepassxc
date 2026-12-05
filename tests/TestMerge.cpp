@@ -460,6 +460,102 @@ void TestMerge::testMergeOutcome()
     }
 }
 
+/**
+ * A merge that adds older versions to a full history reports how many the history limits drop,
+ * and from which side. Versions the current history would lose anyway don't count.
+ */
+void TestMerge::testMergeHistoryLimit()
+{
+    const QUuid uuid = QUuid::createUuid();
+    auto day = [](int d) { return QDateTime(QDate(2020, 1, d), QTime(9, 0), QTimeZone::UTC); };
+    // An entry with the given current time and older versions, all in the same location
+    auto addEntry = [&](Database* db, int current, const QList<int>& history) {
+        auto* entry = new Entry();
+        entry->setUpdateTimeinfo(false);
+        entry->setUuid(uuid);
+        entry->setGroup(db->rootGroup());
+        for (int d : history) {
+            auto* version = new Entry();
+            version->setUpdateTimeinfo(false);
+            version->setUuid(uuid);
+            version->setPassword(QString("version %1").arg(d));
+            TimeInfo versionTime;
+            versionTime.setLastModificationTime(day(d));
+            version->setTimeInfo(versionTime);
+            entry->addHistoryItem(version);
+        }
+        entry->setPassword(QString("current %1").arg(current));
+        TimeInfo timeInfo;
+        timeInfo.setLastModificationTime(day(current));
+        timeInfo.setLocationChanged(day(1));
+        entry->setTimeInfo(timeInfo);
+        return entry;
+    };
+    struct Case
+    {
+        const char* name;
+        int yoursCurrent;
+        QList<int> yoursHistory;
+        int incomingCurrent;
+        QList<int> incomingHistory;
+        int maxItems;
+        int droppedYours;
+        int droppedIncoming;
+    };
+    const QList<Case> cases = {
+        // Incoming versions (4, 5, 10) are newer than your old ones (1, 2, 3): yours are pushed out
+        {"yours dropped", 20, {1, 2, 3}, 10, {4, 5}, 3, 3, 0},
+        // Mixed: kept are 10 to 13; your 3 and incoming 4 are dropped
+        {"both dropped", 20, {3, 11, 13}, 10, {4, 12}, 4, 1, 1},
+        // Limit lowered to 2 after the fact: 1 would go anyway, only 2 is lost because of the merge
+        {"already over the limit", 20, {1, 2, 3}, 10, {}, 2, 1, 0},
+    };
+    for (const auto& c : cases) {
+        QScopedPointer<Database> dbDestination(new Database());
+        QScopedPointer<Database> dbSource(new Database());
+        dbDestination->metadata()->setHistoryMaxItems(c.maxItems);
+        auto* yours = addEntry(dbDestination.data(), c.yoursCurrent, c.yoursHistory);
+        addEntry(dbSource.data(), c.incomingCurrent, c.incomingHistory);
+
+        // The preview reports the drop, and the real merge drops exactly that
+        const auto preview = Merger(dbSource.data(), dbDestination.data()).merge(true);
+        QCOMPARE(preview.size(), 1);
+        QVERIFY2(preview.first().droppedTargetHistory() == c.droppedYours, c.name);
+        QVERIFY2(preview.first().droppedSourceHistory() == c.droppedIncoming, c.name);
+        QVERIFY2(!preview.first().droppedHistoryString().isEmpty(), c.name);
+        QVERIFY2(preview.first().toString().contains(preview.first().droppedHistoryString()), c.name);
+
+        const auto changes = Merger(dbSource.data(), dbDestination.data()).merge();
+        QVERIFY2(changes == preview, c.name);
+        QVERIFY2(yours->historyItems().size() == c.maxItems, c.name);
+    }
+
+    // Incoming versions older than all of yours don't fit: nothing changes, so there is no row
+    {
+        QScopedPointer<Database> dbDestination(new Database());
+        QScopedPointer<Database> dbSource(new Database());
+        dbDestination->metadata()->setHistoryMaxItems(3);
+        auto* yours = addEntry(dbDestination.data(), 20, {11, 12, 13});
+        addEntry(dbSource.data(), 10, {4, 5});
+        QVERIFY(Merger(dbSource.data(), dbDestination.data()).merge(true).isEmpty());
+        QCOMPARE(yours->historyItems().size(), 3);
+    }
+
+    // Room in the history: nothing is dropped and there is no warning
+    {
+        QScopedPointer<Database> dbDestination(new Database());
+        QScopedPointer<Database> dbSource(new Database());
+        dbDestination->metadata()->setHistoryMaxItems(10);
+        addEntry(dbDestination.data(), 20, {1, 2, 3});
+        addEntry(dbSource.data(), 10, {4, 5});
+        const auto changes = Merger(dbSource.data(), dbDestination.data()).merge(true);
+        QCOMPARE(changes.size(), 1);
+        QCOMPARE(changes.first().droppedTargetHistory(), 0);
+        QCOMPARE(changes.first().droppedSourceHistory(), 0);
+        QVERIFY(changes.first().droppedHistoryString().isEmpty());
+    }
+}
+
 void TestMerge::testResolveConflictExisting()
 {
     QScopedPointer<Database> dbDestination(createTestDatabase());
