@@ -377,7 +377,7 @@ Merger::ChangeList Merger::mergeGroup(const MergeContext& context)
             if (locationChanged && targetChildGroup->parent() != context.m_targetGroup) {
                 changes << Change(Change::Type::Moved,
                                   *sourceChildGroup,
-                                  tr("Previous location: %1").arg(targetChildGroup->name()))
+                                  tr("Previous location: %1").arg(targetChildGroup->parentGroup()->name()))
                                .setTimes(targetChildGroup->timeInfo().lastModificationTime(),
                                          sourceChildGroup->timeInfo().lastModificationTime())
                                .setDecidedBy(Change::DecidedBy::LocationChanged);

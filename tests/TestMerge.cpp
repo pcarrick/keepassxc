@@ -644,6 +644,16 @@ void TestMerge::testMergePreviewMatchesMerge()
     // Library: Moved + Modified; Chess: Modified
     QCOMPARE(libraryRows, 2);
     QCOMPARE(chessRows, 1);
+
+    // Moved rows name the group the item was in before: Home, for the entry and for the group
+    int movedRows = 0;
+    for (const auto& change : preview) {
+        if (change.type() == Merger::Change::Type::Moved) {
+            ++movedRows;
+            QCOMPARE(change.details(), QString("Previous location: Home"));
+        }
+    }
+    QCOMPARE(movedRows, 2);
 }
 
 void TestMerge::testResolveConflictExisting()
