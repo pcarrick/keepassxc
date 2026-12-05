@@ -75,7 +75,9 @@ private:
     static QVector<MergeDialogColumns> columns();
     static int columnIndex(MergeDialogColumns column);
     static QString columnName(MergeDialogColumns column);
-    static QString cellValue(const Merger::Change& change, MergeDialogColumns column);
+    QString cellValue(const Merger::Change& change, MergeDialogColumns column) const;
+    // What happens and which side wins, for the Outcome column and the pane title
+    QString outcomeText(const Merger::Change& change) const;
     static bool isColumnHiddenByDefault(MergeDialogColumns column);
 
     void setupChangeTable();

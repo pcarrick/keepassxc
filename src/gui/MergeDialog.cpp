@@ -402,7 +402,57 @@ QColor MergeDialog::warningColor()
     return StateColorPalette().color(StateColorPalette::ColorRole::Error);
 }
 
-QString MergeDialog::cellValue(const Merger::Change& change, MergeDialogColumns column)
+QString MergeDialog::outcomeText(const Merger::Change& change) const
+{
+    using Outcome = Merger::Change::Outcome;
+    switch (change.outcome()) {
+    case Outcome::IncomingReplacesCurrent:
+        return tr("Incoming wins (newer), yours goes to history");
+    case Outcome::IncomingAddedToHistory:
+        return tr("Yours kept (newer), incoming goes to history");
+    case Outcome::IncomingHistoryOnly:
+        return tr("No change, incoming older versions added to history");
+    case Outcome::SameTimestampConflict:
+        return tr("Conflict (same time), yours kept: check manually");
+    case Outcome::None:
+        break;
+    }
+
+    switch (change.type()) {
+    case Merger::Change::Type::Added:
+        return tr("Added (not in yours)");
+    case Merger::Change::Type::Moved: {
+        // Where it goes: the incoming location, looked up by UUID
+        QString destination;
+        if (m_sourceDatabase) {
+            if (change.isGroup()) {
+                const auto* group = m_sourceDatabase->rootGroup()->findGroupByUuid(change.uuid());
+                if (group && group->parentGroup()) {
+                    destination = group->parentGroup()->name();
+                }
+            } else if (const auto* entry = m_sourceDatabase->rootGroup()->findEntryByUuid(change.uuid())) {
+                if (entry->group()) {
+                    destination = entry->group()->name();
+                }
+            }
+        }
+        return destination.isEmpty() ? tr("Moved (incoming move is newer)")
+                                     : tr("Moved to %1 (incoming move is newer)").arg(destination);
+    }
+    case Merger::Change::Type::Modified:
+        // Groups have no history: the incoming settings replace yours
+        return change.isGroup() ? tr("Incoming wins (newer)") : change.outcomeString();
+    case Merger::Change::Type::Deleted:
+        return change.decidedBy() == Merger::Change::DecidedBy::ParentDeleted
+                   ? tr("Deleted (its group was deleted on incoming)")
+                   : tr("Deleted (incoming deletion is newer)");
+    default:
+        break;
+    }
+    return change.outcomeString();
+}
+
+QString MergeDialog::cellValue(const Merger::Change& change, MergeDialogColumns column) const
 {
     switch (column) {
     case MergeDialogColumns::Group:
@@ -421,7 +471,7 @@ QString MergeDialog::cellValue(const Merger::Change& change, MergeDialogColumns 
     case MergeDialogColumns::Type:
         return change.typeString();
     case MergeDialogColumns::Outcome:
-        return change.outcomeString();
+        return outcomeText(change);
     case MergeDialogColumns::TargetTime:
         if (change.targetTime().isValid()) {
             return Clock::toString(change.targetTime().toLocalTime());
@@ -690,7 +740,7 @@ void MergeDialog::updateComparePane()
     }
 
     const auto name = change->title().isEmpty() ? change->group() : change->title();
-    const auto summary = change->outcomeString().isEmpty() ? change->typeString() : change->outcomeString();
+    const auto summary = outcomeText(*change);
     auto summaryHtml = summary.toHtmlEscaped();
     if (change->outcome() == Merger::Change::Outcome::SameTimestampConflict) {
         summaryHtml = QString("<span style=\"color: %1\">%2</span>").arg(warningColor().name(), summaryHtml);

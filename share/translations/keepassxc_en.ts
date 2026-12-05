@@ -6784,6 +6784,46 @@ This version is not meant for production use.</source>
         <source>(limit: %1, %2 per entry; Database Settings → General)</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Incoming wins (newer), yours goes to history</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Yours kept (newer), incoming goes to history</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No change, incoming older versions added to history</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Conflict (same time), yours kept: check manually</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Added (not in yours)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Moved (incoming move is newer)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Moved to %1 (incoming move is newer)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Incoming wins (newer)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted (its group was deleted on incoming)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted (incoming deletion is newer)</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>Merger</name>

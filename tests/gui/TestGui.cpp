@@ -450,7 +450,7 @@ void TestGui::testMergeDatabase()
     changeTable->sortByColumn(outcomeColumn, Qt::AscendingOrder);
     for (int row = 0; row < changeTable->rowCount(); ++row) {
         const bool historyOnly =
-            changeTable->item(row, outcomeColumn)->text() == "Current version kept, only history added";
+            changeTable->item(row, outcomeColumn)->text() == "No change, incoming older versions added to history";
         QCOMPARE(changeTable->isRowHidden(row), historyOnly);
     }
     hideHistoryOnly->setChecked(false);
@@ -609,6 +609,20 @@ void TestGui::testMergeDialogWarnings()
     // Incoming is newer and replaces yours: no warning
     addEntry(yours.data(), replaced, "Replaced", 10, {});
     addEntry(incoming.data(), replaced, "Replaced", 20, {});
+    // Moved to Archive on incoming, contents the same
+    const auto moved = QUuid::createUuid();
+    addEntry(yours.data(), moved, "Moved", 10, {});
+    addEntry(incoming.data(), moved, "Moved", 10, {});
+    auto* archive = new Group();
+    archive->setUuid(QUuid::createUuid());
+    archive->setName("Archive");
+    archive->setParent(incoming->rootGroup());
+    auto* incomingMoved = incoming->rootGroup()->findEntryByUuid(moved);
+    incomingMoved->setPassword(yours->rootGroup()->findEntryByUuid(moved)->password());
+    incomingMoved->setGroup(archive);
+    TimeInfo movedTime = incomingMoved->timeInfo();
+    movedTime.setLocationChanged(day(15));
+    incomingMoved->setTimeInfo(movedTime);
 
     MergeDialog dialog(incoming, yours);
     auto* changeTable = dialog.findChild<QTableWidget*>("changeTable");
@@ -631,7 +645,8 @@ void TestGui::testMergeDialogWarnings()
     };
     const int details = columnOf("Details");
     const int outcome = columnOf("Outcome");
-    QCOMPARE(changeTable->rowCount(), 3);
+    // Archive is added, then the entry is moved there
+    QCOMPARE(changeTable->rowCount(), 5);
 
     const QBrush red(MergeDialog::warningColor());
     const int fullRow = rowOf("Full");
@@ -643,6 +658,14 @@ void TestGui::testMergeDialogWarnings()
     QVERIFY(changeTable->item(conflictRow, details)->foreground() != red);
     const int replacedRow = rowOf("Replaced");
     QVERIFY(changeTable->item(replacedRow, outcome)->foreground() != red);
+
+    // The Outcome column says which side wins
+    QCOMPARE(changeTable->item(fullRow, outcome)->text(), QString("Yours kept (newer), incoming goes to history"));
+    QCOMPARE(changeTable->item(conflictRow, outcome)->text(),
+             QString("Conflict (same time), yours kept: check manually"));
+    QCOMPARE(changeTable->item(replacedRow, outcome)->text(), QString("Incoming wins (newer), yours goes to history"));
+    QCOMPARE(changeTable->item(rowOf("Moved"), outcome)->text(), QString("Moved to Archive (incoming move is newer)"));
+    QCOMPARE(changeTable->item(rowOf("Group"), outcome)->text(), QString("Added (not in yours)"));
     QVERIFY(changeTable->item(replacedRow, details)->foreground() != red);
 
     // The note above the table is red, and so are the pane's warning line and a conflict's outcome
