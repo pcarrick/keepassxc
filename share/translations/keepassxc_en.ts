@@ -6833,6 +6833,10 @@ This version is not meant for production use.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Ticked: the change is merged. Not ticked: yours stays as it is.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Plugin Data</source>
         <translation type="unfinished"></translation>
     </message>

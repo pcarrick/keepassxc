@@ -28,6 +28,7 @@
 #include "gui/styles/StateColorPalette.h"
 
 #include <QPushButton>
+#include <QScopedValueRollback>
 #include <QScreen>
 #include <QSet>
 #include <QShortcut>
@@ -51,6 +52,12 @@ namespace
 
         bool operator<(const QTableWidgetItem& other) const override
         {
+            // The checkbox column sorts by its tick
+            const auto check = data(Qt::CheckStateRole);
+            const auto otherCheck = other.data(Qt::CheckStateRole);
+            if (check.isValid() && otherCheck.isValid()) {
+                return check.toInt() < otherCheck.toInt();
+            }
             const auto date = data(SortDateRole);
             const auto otherDate = other.data(SortDateRole);
             if (!date.canConvert<QDateTime>() || !otherDate.canConvert<QDateTime>()) {
@@ -341,6 +348,7 @@ MergeDialog::MergeDialog(QSharedPointer<Database> source, QSharedPointer<Databas
 
     setupChangeTable();
     updateChangeTable();
+    connect(m_ui->changeTable, &QTableWidget::itemChanged, this, &MergeDialog::onChangeItemChanged);
     setupComparePane();
 
     // Open at the size used last time, but never larger than the screen
@@ -384,7 +392,8 @@ MergeDialog::~MergeDialog() = default;
 
 QVector<MergeDialog::MergeDialogColumns> MergeDialog::columns()
 {
-    return {MergeDialogColumns::Group,
+    return {MergeDialogColumns::Selected,
+            MergeDialogColumns::Group,
             MergeDialogColumns::Title,
             MergeDialogColumns::Uuid,
             MergeDialogColumns::Type,
@@ -402,6 +411,8 @@ int MergeDialog::columnIndex(MergeDialogColumns column)
 QString MergeDialog::columnName(MergeDialogColumns column)
 {
     switch (column) {
+    case MergeDialogColumns::Selected:
+        return QString("✓");
     case MergeDialogColumns::Group:
         return tr("Group");
     case MergeDialogColumns::Title:
@@ -506,6 +517,8 @@ QString MergeDialog::outcomeText(const Merger::Change& change) const
 QString MergeDialog::cellValue(const Merger::Change& change, MergeDialogColumns column) const
 {
     switch (column) {
+    case MergeDialogColumns::Selected:
+        break;
     case MergeDialogColumns::Group:
         return change.group();
     case MergeDialogColumns::Title:
@@ -565,8 +578,11 @@ void MergeDialog::setupChangeTable()
     m_ui->changeTable->setSelectionBehavior(QAbstractItemView::SelectRows);
     m_ui->changeTable->setSelectionMode(QAbstractItemView::SingleSelection);
 
-    // Create the header context menu
+    // Create the header context menu; the checkbox column can't be hidden
     for (auto column : columns()) {
+        if (column == MergeDialogColumns::Selected) {
+            continue;
+        }
         auto* action = new QAction(columnName(column), this);
         action->setCheckable(true);
         action->setChecked(!isColumnHiddenByDefault(column));
@@ -586,6 +602,7 @@ void MergeDialog::updateChangeTable()
     Q_ASSERT(m_targetDatabase.get());
 
     m_changes = Merger(m_sourceDatabase.data(), m_targetDatabase.get()).merge(true);
+    setupSelection();
 
     // Fill the table unsorted, otherwise rows move while they are being added
     m_ui->changeTable->setSortingEnabled(false);
@@ -606,6 +623,11 @@ void MergeDialog::updateChangeTable()
         for (auto column : allColumns) {
             auto* item = new ChangeTableItem(cellValue(change, column));
             item->setData(ChangeIndexRole, row);
+            if (column == MergeDialogColumns::Selected) {
+                item->setFlags((item->flags() | Qt::ItemIsUserCheckable) & ~Qt::ItemIsEditable);
+                item->setCheckState(m_ticked.value(row, true) ? Qt::Checked : Qt::Unchecked);
+                item->setToolTip(tr("Ticked: the change is merged. Not ticked: yours stays as it is."));
+            }
             if (column == MergeDialogColumns::TargetTime) {
                 item->setData(SortDateRole, change.targetTime());
             } else if (column == MergeDialogColumns::SourceTime) {
@@ -912,9 +934,95 @@ void MergeDialog::hideEvent(QHideEvent* event)
     QDialog::hideEvent(event);
 }
 
+void MergeDialog::setupSelection()
+{
+    // Default ticks: everything a merge did before; conflicts (yours kept) aren't ticked
+    m_ticked.clear();
+    m_newParentRow.fill(-1, m_changes.size());
+    m_newGroupContents.clear();
+    QHash<QUuid, int> newGroupRows;
+    for (int index = 0; index < m_changes.size(); ++index) {
+        const auto& change = m_changes[index];
+        m_ticked << change.tickedByDefault();
+        if (change.type() == Merger::Change::Type::Added && change.isGroup()) {
+            newGroupRows.insert(change.uuid(), index);
+        }
+    }
+    // Added items inside a new group depend on it: find the nearest new group above each one
+    for (int index = 0; index < m_changes.size(); ++index) {
+        const auto& change = m_changes[index];
+        if (change.type() != Merger::Change::Type::Added || !m_sourceDatabase) {
+            continue;
+        }
+        const Group* parent = nullptr;
+        if (change.isGroup()) {
+            if (const auto* group = m_sourceDatabase->rootGroup()->findGroupByUuid(change.uuid())) {
+                parent = group->parentGroup();
+            }
+        } else if (const auto* entry = m_sourceDatabase->rootGroup()->findEntryByUuid(change.uuid())) {
+            parent = entry->group();
+        }
+        for (; parent; parent = parent->parentGroup()) {
+            if (const auto it = newGroupRows.constFind(parent->uuid()); it != newGroupRows.constEnd()) {
+                m_newParentRow[index] = it.value();
+                m_newGroupContents[it.value()] << index;
+                break;
+            }
+        }
+    }
+}
+
+void MergeDialog::setTicked(int index, bool ticked)
+{
+    if (index < 0 || index >= m_ticked.size() || m_ticked[index] == ticked) {
+        return;
+    }
+    m_ticked[index] = ticked;
+    // Show it in the table (rows may be sorted, so find the row by its change index)
+    const int column = columnIndex(MergeDialogColumns::Selected);
+    for (int row = 0; row < m_ui->changeTable->rowCount(); ++row) {
+        auto* item = m_ui->changeTable->item(row, column);
+        if (item && item->data(ChangeIndexRole).toInt() == index) {
+            item->setCheckState(ticked ? Qt::Checked : Qt::Unchecked);
+            break;
+        }
+    }
+    if (ticked) {
+        // Something inside a new group needs that group
+        setTicked(m_newParentRow.value(index, -1), true);
+    } else {
+        // Without the new group, nothing inside it can be added
+        for (int inside : m_newGroupContents.value(index)) {
+            setTicked(inside, false);
+        }
+    }
+}
+
+void MergeDialog::onChangeItemChanged(QTableWidgetItem* item)
+{
+    if (m_updatingTicks || !item || item->column() != columnIndex(MergeDialogColumns::Selected)) {
+        return;
+    }
+    const QScopedValueRollback updating(m_updatingTicks, true);
+    const int index = item->data(ChangeIndexRole).toInt();
+    const bool ticked = item->checkState() == Qt::Checked;
+    if (index >= 0 && index < m_ticked.size() && m_ticked[index] != ticked) {
+        // Mark the change as not yet made, so setTicked updates the rows that depend on it
+        m_ticked[index] = !ticked;
+        setTicked(index, ticked);
+    }
+}
+
 void MergeDialog::performMerge()
 {
-    auto changes = Merger(m_sourceDatabase.data(), m_targetDatabase.data()).merge();
+    // Merge only the ticked rows
+    QHash<Merger::Change::Key, bool> selection;
+    for (int index = 0; index < m_changes.size(); ++index) {
+        selection.insert(m_changes[index].key(), m_ticked.value(index, true));
+    }
+    Merger merger(m_sourceDatabase.data(), m_targetDatabase.data());
+    merger.setSelection(selection);
+    auto changes = merger.merge();
     if (changes != m_changes) {
         qWarning("Merge results differed from the expected changes. Expected: %lld, Actual: %lld",
                  m_changes.size(),

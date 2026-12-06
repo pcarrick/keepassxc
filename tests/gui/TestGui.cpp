@@ -757,6 +757,92 @@ void TestGui::testMergeDialogWarnings()
     QVERIFY(!compareTitle->text().contains(redName));
 }
 
+void TestGui::testMergeDialogSelection()
+{
+    // Each row has a checkbox on the left; only ticked rows are merged
+    auto day = [](int d) { return QDateTime(QDate(2020, 1, d), QTime(9, 0), QTimeZone::UTC); };
+    auto addEntry = [&](Group* group, const QUuid& uuid, const QString& title, const QString& password, int modified) {
+        auto* entry = new Entry();
+        entry->setUpdateTimeinfo(false);
+        entry->setUuid(uuid);
+        entry->setTitle(title);
+        entry->setPassword(password);
+        entry->setGroup(group);
+        TimeInfo timeInfo;
+        timeInfo.setLastModificationTime(day(modified));
+        timeInfo.setLocationChanged(day(1));
+        entry->setTimeInfo(timeInfo);
+        return entry;
+    };
+    QSharedPointer<Database> yours(new Database());
+    QSharedPointer<Database> incoming(new Database());
+    const auto replaced = QUuid::createUuid();
+    const auto conflict = QUuid::createUuid();
+    const auto hotel = QUuid::createUuid();
+    // Incoming newer: ticked by default
+    addEntry(yours->rootGroup(), replaced, "Replaced", "yours", 10);
+    addEntry(incoming->rootGroup(), replaced, "Replaced", "incoming", 20);
+    // Same time, different password: a conflict, not ticked by default
+    addEntry(yours->rootGroup(), conflict, "Conflict", "yours", 10);
+    addEntry(incoming->rootGroup(), conflict, "Conflict", "incoming", 10);
+    // A new group with an entry inside
+    auto* travel = new Group();
+    travel->setUuid(QUuid::createUuid());
+    travel->setName("Travel");
+    travel->setParent(incoming->rootGroup());
+    addEntry(travel, hotel, "Hotel", "sleep", 15);
+
+    QPointer<MergeDialog> dialog = new MergeDialog(incoming, yours);
+    auto* changeTable = dialog->findChild<QTableWidget*>("changeTable");
+    QVERIFY(changeTable);
+    QCOMPARE(changeTable->horizontalHeaderItem(0)->text(), QString("✓"));
+    QCOMPARE(changeTable->rowCount(), 4);
+    auto rowOf = [&](const QString& text) {
+        for (int row = 0; row < changeTable->rowCount(); ++row) {
+            for (int column = 1; column < changeTable->columnCount(); ++column) {
+                if (changeTable->item(row, column)->text() == text) {
+                    return row;
+                }
+            }
+        }
+        return -1;
+    };
+    auto check = [&](const QString& text) { return changeTable->item(rowOf(text), 0)->checkState(); };
+    auto setCheck = [&](const QString& text, Qt::CheckState state) {
+        changeTable->item(rowOf(text), 0)->setCheckState(state);
+    };
+    QCOMPARE(check("Replaced"), Qt::Checked);
+    QCOMPARE(check("Conflict"), Qt::Unchecked);
+    QCOMPARE(check("Hotel"), Qt::Checked);
+    QCOMPARE(check(travel->fullPath()), Qt::Checked);
+
+    // Unticking the new group unticks what's inside; ticking something inside ticks the group again
+    setCheck(travel->fullPath(), Qt::Unchecked);
+    QCOMPARE(check("Hotel"), Qt::Unchecked);
+    setCheck("Hotel", Qt::Checked);
+    QCOMPARE(check(travel->fullPath()), Qt::Checked);
+    setCheck(travel->fullPath(), Qt::Unchecked);
+    QCOMPARE(check("Hotel"), Qt::Unchecked);
+
+    // Keep your Replaced, take the incoming Conflict
+    setCheck("Replaced", Qt::Unchecked);
+    setCheck("Conflict", Qt::Checked);
+    // Sorting by the checkbox column keeps the ticks with their rows
+    changeTable->sortByColumn(0, Qt::AscendingOrder);
+    QCOMPARE(check("Replaced"), Qt::Unchecked);
+    QCOMPARE(check("Conflict"), Qt::Checked);
+
+    QTest::failOnWarning(QRegularExpression("Merge results differed"));
+    auto* buttonBox = dialog->findChild<QDialogButtonBox*>("buttonBox");
+    QTest::mouseClick(buttonBox->button(QDialogButtonBox::Ok), Qt::LeftButton);
+    QTRY_VERIFY(dialog.isNull());
+
+    QCOMPARE(yours->rootGroup()->findEntryByUuid(replaced)->password(), QString("yours"));
+    QCOMPARE(yours->rootGroup()->findEntryByUuid(conflict)->password(), QString("incoming"));
+    QVERIFY(!yours->rootGroup()->findGroupByUuid(travel->uuid()));
+    QVERIFY(!yours->rootGroup()->findEntryByUuid(hotel));
+}
+
 void TestGui::prepareAndTriggerRemoteSync()
 {
     // create remote settings in settings dialog

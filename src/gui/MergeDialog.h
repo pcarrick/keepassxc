@@ -30,6 +30,7 @@ namespace Ui
 
 class Database;
 
+class QTableWidgetItem;
 class MergeDialog : public QDialog
 {
     Q_OBJECT
@@ -63,6 +64,7 @@ private slots:
 private:
     enum class MergeDialogColumns
     {
+        Selected,
         Group,
         Title,
         Uuid,
@@ -93,6 +95,15 @@ private:
     QScopedPointer<QMenu> m_headerContextMenu;
 
     Merger::ChangeList m_changes;
+    // Per change (same order as m_changes): ticked = merge it
+    QVector<bool> m_ticked;
+    // Per change: the row of the new group it goes into (-1 if none), and each new group's rows inside it
+    QVector<int> m_newParentRow;
+    QHash<int, QList<int>> m_newGroupContents;
+    bool m_updatingTicks = false;
+    void setupSelection();
+    void setTicked(int index, bool ticked);
+    void onChangeItemChanged(QTableWidgetItem* item);
     QSharedPointer<Database> m_sourceDatabase;
     QSharedPointer<Database> m_targetDatabase;
 };

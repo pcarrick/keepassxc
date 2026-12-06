@@ -42,6 +42,7 @@ private slots:
     void testMergeDatabase();
     void testMergeDialogWarnings();
     void testMergeDialogPluginData();
+    void testMergeDialogSelection();
     void testRemoteSyncDatabaseSameKey();
     void testRemoteSyncDatabaseRequiresPassword();
     void testRemoteSyncErrorDetail();
