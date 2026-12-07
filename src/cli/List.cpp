@@ -29,12 +29,17 @@ const QCommandLineOption List::RecursiveOption =
 const QCommandLineOption List::FlattenOption =
     QCommandLineOption(QStringList() << "f" << "flatten", QObject::tr("Flattens the output to single lines."));
 
+const QCommandLineOption List::ModifiedOption =
+    QCommandLineOption(QStringList() << "m" << "modified",
+                       QObject::tr("Show the last modification time (UTC) at the start of each line."));
+
 List::List()
 {
     name = QString("ls");
     description = QObject::tr("List database entries.");
     options.append(List::RecursiveOption);
     options.append(List::FlattenOption);
+    options.append(List::ModifiedOption);
     optionalArguments.append(
         {QString("group"), QObject::tr("Path of the group to list. Default is /"), QString("[group]")});
 }
@@ -47,10 +52,11 @@ int List::executeWithDatabase(QSharedPointer<Database> database, QSharedPointer<
     const QStringList args = parser->positionalArguments();
     bool recursive = parser->isSet(List::RecursiveOption);
     bool flatten = parser->isSet(List::FlattenOption);
+    bool modified = parser->isSet(List::ModifiedOption);
 
     // No group provided, defaulting to root group.
     if (args.size() == 1) {
-        out << database->rootGroup()->print(recursive, flatten) << Qt::flush;
+        out << database->rootGroup()->print(recursive, flatten, modified) << Qt::flush;
         return EXIT_SUCCESS;
     }
 
@@ -61,6 +67,6 @@ int List::executeWithDatabase(QSharedPointer<Database> database, QSharedPointer<
         return EXIT_FAILURE;
     }
 
-    out << group->print(recursive, flatten) << Qt::flush;
+    out << group->print(recursive, flatten, modified) << Qt::flush;
     return EXIT_SUCCESS;
 }

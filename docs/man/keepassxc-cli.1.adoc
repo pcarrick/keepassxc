@@ -306,6 +306,10 @@ The same password generation options as documented for the generate command can 
   Flattens the output to single lines.
   When this option is enabled, subgroups and subentries will be displayed with a relative group path instead of indentation.
 
+*-m*, *--modified*::
+  Starts each line with the last modification time of the entry or group, in UTC (ISO 8601).
+  Combined with *-R* and *-f*, this lists every entry with its full path and the time it was last changed, without showing any passwords.
+
 === Generate options
 *-L*, *--length* <__length__>::
   Sets the desired length for the generated password.

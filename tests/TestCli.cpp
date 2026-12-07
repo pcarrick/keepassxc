@@ -1658,6 +1658,29 @@ void TestCli::testList()
                         "Homebanking/Subgroup/\n"
                         "Homebanking/Subgroup/Subgroup Entry\n"));
 
+    // Modified option: last modification time (UTC) at the start of each line
+    setInput("a");
+    execCmd(listCmd, {"ls", "-R", "-f", "-m", m_dbFile->fileName()});
+    QCOMPARE(m_stdout->readAll(),
+             QByteArray("2021-11-07T21:48:40Z  Sample Entry\n"
+                        "2010-09-06T20:28:24Z  General/\n"
+                        "                      General/[empty]\n"
+                        "2010-09-06T20:28:24Z  Windows/\n"
+                        "                      Windows/[empty]\n"
+                        "2010-09-06T20:28:24Z  Network/\n"
+                        "                      Network/[empty]\n"
+                        "2010-09-06T20:28:24Z  Internet/\n"
+                        "                      Internet/[empty]\n"
+                        "2010-09-06T20:28:24Z  eMail/\n"
+                        "                      eMail/[empty]\n"
+                        "2010-09-06T20:28:24Z  Homebanking/\n"
+                        "2019-06-16T06:55:15Z  Homebanking/Subgroup/\n"
+                        "2021-08-30T17:05:58Z  Homebanking/Subgroup/Subgroup Entry\n"));
+
+    setInput("a");
+    execCmd(listCmd, {"ls", "--modified", m_dbFile->fileName(), "/Homebanking"});
+    QCOMPARE(m_stdout->readAll(), QByteArray("2019-06-16T06:55:15Z  Subgroup/\n"));
+
     setInput("a");
     execCmd(listCmd, {"ls", "-R", "-f", m_dbFile->fileName(), "/Homebanking"});
     QCOMPARE(m_stdout->readAll(),

@@ -758,10 +758,16 @@ Group* Group::findGroupByPathRecursive(const QString& groupPath, const QString& 
     return nullptr;
 }
 
-QString Group::print(bool recursive, bool flatten, int depth)
+QString Group::print(bool recursive, bool flatten, bool modified, int depth)
 {
     QString response;
     QString prefix;
+
+    // With modified, each line starts with the item's last modification time in UTC (ISO 8601)
+    auto timeColumn = [modified](const TimeInfo& timeInfo) {
+        return modified ? timeInfo.lastModificationTime().toUTC().toString(Qt::ISODate) + "  " : QString();
+    };
+    const QString noTime = modified ? QString(" ").repeated(timeColumn(timeInfo()).size()) : QString();
 
     if (flatten) {
         const QString separator("/");
@@ -774,18 +780,18 @@ QString Group::print(bool recursive, bool flatten, int depth)
     }
 
     if (entries().isEmpty() && children().isEmpty()) {
-        response += prefix + tr("[empty]", "group has no children") + "\n";
+        response += noTime + prefix + tr("[empty]", "group has no children") + "\n";
         return response;
     }
 
     for (Entry* entry : entries()) {
-        response += prefix + entry->title() + "\n";
+        response += timeColumn(entry->timeInfo()) + prefix + entry->title() + "\n";
     }
 
     for (Group* innerGroup : children()) {
-        response += prefix + innerGroup->name() + "/\n";
+        response += timeColumn(innerGroup->timeInfo()) + prefix + innerGroup->name() + "/\n";
         if (recursive) {
-            response += innerGroup->print(recursive, flatten, depth + 1);
+            response += innerGroup->print(recursive, flatten, modified, depth + 1);
         }
     }
 

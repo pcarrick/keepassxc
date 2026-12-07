@@ -29,6 +29,7 @@ public:
 
     static const QCommandLineOption RecursiveOption;
     static const QCommandLineOption FlattenOption;
+    static const QCommandLineOption ModifiedOption;
 };
 
 #endif // KEEPASSXC_LIST_H
