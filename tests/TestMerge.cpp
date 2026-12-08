@@ -902,6 +902,162 @@ void TestMerge::testMergeSelection()
  * A same-time conflict keeps yours unless its row is ticked; then the incoming version is taken and
  * yours goes to the history (groups: the incoming settings replace yours).
  */
+void TestMerge::testMergeSelectedDeletions()
+{
+    // The merge window's deletion rules (Synchronize mode with a selection): every deletion is a row,
+    // made only when ticked; an item deleted in yours but still in incoming comes back only when ticked
+    using Type = Merger::Change::Type;
+    using Outcome = Merger::Change::Outcome;
+    struct Uuids
+    {
+        QUuid router, admin, devices, tablet, lab, scope, kept, forum, retired, pager;
+    } id;
+    for (auto* uuid : {&id.router,
+                       &id.admin,
+                       &id.devices,
+                       &id.tablet,
+                       &id.lab,
+                       &id.scope,
+                       &id.kept,
+                       &id.forum,
+                       &id.retired,
+                       &id.pager}) {
+        *uuid = QUuid::createUuid();
+    }
+    // Yours and incoming, each time new: incoming deleted Router, Admin (edited in yours after the
+    // deletion), the Devices group with Tablet, and Scope in the Lab group (Lab itself holds Kept, which
+    // incoming didn't delete). Yours deleted Forum and the Retired group with Pager, still in incoming
+    auto build = [&](QScopedPointer<Database>& yours, QScopedPointer<Database>& incoming) {
+        yours.reset(new Database());
+        incoming.reset(new Database());
+        auto entry = [](Group* group, const QUuid& uuid, const QString& title, int modified) {
+            auto* item = addTestEntry(group, title, title.toLower());
+            item->setUuid(uuid);
+            setTestTimes(item, modified, 1);
+            return item;
+        };
+        auto group = [](Group* parent, const QUuid& uuid, const QString& name) {
+            auto* item = addTestGroup(parent, name);
+            item->setUuid(uuid);
+            return item;
+        };
+        auto* root = yours->rootGroup();
+        entry(root, id.router, "Router", 2);
+        entry(root, id.admin, "Admin", 10);
+        entry(group(root, id.devices, "Devices"), id.tablet, "Tablet", 2);
+        auto* lab = group(root, id.lab, "Lab");
+        entry(lab, id.scope, "Scope", 2);
+        entry(lab, id.kept, "Kept", 2);
+        auto* sourceRoot = incoming->rootGroup();
+        incoming->rootGroup()->setUuid(root->uuid());
+        auto* sourceLab = group(sourceRoot, id.lab, "Lab");
+        entry(sourceLab, id.kept, "Kept", 2);
+        entry(sourceRoot, id.forum, "Forum", 2);
+        entry(group(sourceRoot, id.retired, "Retired"), id.pager, "Pager", 2);
+        QList<DeletedObject> incomingDeletions;
+        for (const auto& uuid : {id.router, id.admin, id.devices, id.tablet, id.scope}) {
+            incomingDeletions << DeletedObject{uuid, testDay(5)};
+        }
+        incoming->setDeletedObjects(incomingDeletions);
+        QList<DeletedObject> yourDeletions;
+        for (const auto& uuid : {id.forum, id.retired, id.pager}) {
+            yourDeletions << DeletedObject{uuid, testDay(5)};
+        }
+        yours->setDeletedObjects(yourDeletions);
+    };
+    auto merge =
+        [](Database* incoming, Database* yours, const QHash<Merger::Change::Key, bool>& selection, bool dryRun) {
+            Merger merger(incoming, yours);
+            merger.setForcedMergeMode(Group::Synchronize);
+            merger.setSelection(selection);
+            return merger.merge(dryRun);
+        };
+    auto deletionRecorded = [](Database* db, const QUuid& uuid) { return db->containsDeletedObject(uuid); };
+
+    QScopedPointer<Database> yours;
+    QScopedPointer<Database> incoming;
+    build(yours, incoming);
+    const auto preview = merge(incoming.data(), yours.data(), {}, true);
+    auto row = [&](const QUuid& uuid, Type type) {
+        const auto it = findRow(preview, uuid, type);
+        return it == preview.cend() ? Merger::Change() : *it;
+    };
+    // Deleted on incoming: unticked by default
+    QCOMPARE(row(id.router, Type::Deleted).outcome(), Outcome::None);
+    QVERIFY(!row(id.router, Type::Deleted).tickedByDefault());
+    QCOMPARE(row(id.admin, Type::Deleted).outcome(), Outcome::TargetNewerThanDeletion);
+    QVERIFY(!row(id.admin, Type::Deleted).tickedByDefault());
+    QCOMPARE(row(id.tablet, Type::Deleted).type(), Type::Deleted);
+    QVERIFY(row(id.devices, Type::Deleted).isGroup());
+    QCOMPARE(row(id.scope, Type::Deleted).type(), Type::Deleted);
+    // Lab holds Kept, which incoming didn't delete: no row for Lab
+    QVERIFY(findRow(preview, id.lab, Type::Deleted) == preview.cend());
+    // Deleted in yours: an "Added" row, ticked by default, saying so
+    for (const auto& uuid : {id.forum, id.retired, id.pager}) {
+        QCOMPARE(row(uuid, Type::Added).outcome(), Outcome::DeletedInTarget);
+        QVERIFY(row(uuid, Type::Added).tickedByDefault());
+    }
+
+    // Default ticks: nothing deleted, nothing recorded; the items deleted in yours come back
+    QCOMPARE(merge(incoming.data(), yours.data(), {}, false), preview);
+    auto* root = yours->rootGroup();
+    for (const auto& uuid : {id.router, id.admin, id.tablet, id.scope, id.kept, id.forum, id.pager}) {
+        QVERIFY(root->findEntryByUuid(uuid));
+        QVERIFY(!deletionRecorded(yours.data(), uuid));
+    }
+    QVERIFY(root->findGroupByUuid(id.devices));
+    QVERIFY(root->findGroupByUuid(id.retired));
+    QVERIFY(!deletionRecorded(yours.data(), id.retired));
+
+    // Every deletion ticked, nothing deleted in yours brought back
+    build(yours, incoming);
+    QHash<Merger::Change::Key, bool> selection;
+    for (const auto& uuid : {id.router, id.admin, id.tablet, id.scope}) {
+        selection.insert({uuid, Type::Deleted, false}, true);
+    }
+    selection.insert({id.devices, Type::Deleted, true}, true);
+    for (const auto& uuid : {id.forum, id.pager}) {
+        selection.insert({uuid, Type::Added, false}, false);
+    }
+    selection.insert({id.retired, Type::Added, true}, false);
+    QCOMPARE(merge(incoming.data(), yours.data(), selection, false), preview);
+    root = yours->rootGroup();
+    for (const auto& uuid : {id.router, id.admin, id.tablet, id.scope}) {
+        QVERIFY(!root->findEntryByUuid(uuid));
+        QVERIFY(deletionRecorded(yours.data(), uuid));
+    }
+    QVERIFY(!root->findGroupByUuid(id.devices));
+    QVERIFY(deletionRecorded(yours.data(), id.devices));
+    QVERIFY(root->findGroupByUuid(id.lab));
+    QVERIFY(root->findEntryByUuid(id.kept));
+    QVERIFY(!root->findEntryByUuid(id.forum));
+    QVERIFY(!root->findGroupByUuid(id.retired));
+    for (const auto& uuid : {id.forum, id.retired, id.pager}) {
+        QVERIFY(deletionRecorded(yours.data(), uuid));
+    }
+
+    // A ticked group with something unticked inside stays, and its deletion isn't recorded
+    build(yours, incoming);
+    selection.clear();
+    selection.insert({id.devices, Type::Deleted, true}, true);
+    QCOMPARE(merge(incoming.data(), yours.data(), selection, false), preview);
+    QVERIFY(yours->rootGroup()->findGroupByUuid(id.devices));
+    QVERIFY(yours->rootGroup()->findEntryByUuid(id.tablet));
+    QVERIFY(!deletionRecorded(yours.data(), id.devices));
+
+    // Without a selection (KeeShare, remote sync) deletions work as before: applied, and an item deleted in
+    // yours is added and deleted again
+    build(yours, incoming);
+    Merger merger(incoming.data(), yours.data());
+    merger.setForcedMergeMode(Group::Synchronize);
+    merger.merge();
+    root = yours->rootGroup();
+    QVERIFY(!root->findEntryByUuid(id.router));
+    QVERIFY(root->findEntryByUuid(id.admin));
+    QVERIFY(!root->findGroupByUuid(id.devices));
+    QVERIFY(!root->findEntryByUuid(id.forum));
+}
+
 void TestMerge::testMergeSelectionConflicts()
 {
     using Type = Merger::Change::Type;

@@ -100,6 +100,9 @@ private:
     // Per change: the row of the new group it goes into (-1 if none), and each new group's rows inside it
     QVector<int> m_newParentRow;
     QHash<int, QList<int>> m_newGroupContents;
+    // Per change: the row of the deleted group it is in (-1 if none), and each deleted group's rows inside it
+    QVector<int> m_deletedParentRow;
+    QHash<int, QList<int>> m_deletedGroupContents;
     bool m_updatingTicks = false;
     void setupSelection();
     void setTicked(int index, bool ticked);

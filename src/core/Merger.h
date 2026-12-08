@@ -56,6 +56,10 @@ public:
             IncomingAddedToHistory,
             IncomingHistoryOnly,
             SameTimestampConflict,
+            // Deletion rows (merge window only): yours was edited after the incoming deletion
+            TargetNewerThanDeletion,
+            // An "Added" row for an item that is deleted in yours (merge window only)
+            DeletedInTarget,
         };
 
         // The value the merge compared to decide what happens to the item
@@ -116,8 +120,8 @@ public:
             bool operator==(const Key& other) const = default;
         };
         [[nodiscard]] Key key() const;
-        // Whether the row is ticked unless chosen otherwise: everything a merge did before is ticked,
-        // a same-time conflict (yours kept) is not
+        // Whether the row is ticked unless chosen otherwise: everything a merge did before is ticked;
+        // a same-time conflict (yours kept) and a deletion are not
         [[nodiscard]] bool tickedByDefault() const;
 
         bool operator==(const Change& other) const;
@@ -143,7 +147,10 @@ public:
     ChangeList merge(bool dryRun = false);
     // The rows ticked (true) or unticked (false) in the merge window; rows not listed keep their default
     // (Change::tickedByDefault). An unticked row's change isn't made; a ticked conflict takes the incoming
-    // version. The merge still reports every row, so a real merge reports the same rows as its preview
+    // version. The merge still reports every row, so a real merge reports the same rows as its preview.
+    // Calling it (also with no rows, for a preview) turns on the merge window's handling of deletions in
+    // Synchronize mode: each deletion is a row, applied only when ticked, and an item deleted in yours but
+    // still in incoming is a "deleted in yours" row instead of being added and deleted again
     void setSelection(const QHash<Change::Key, bool>& ticked);
 
 private:
@@ -159,6 +166,8 @@ private:
 
     ChangeList mergeGroup(const MergeContext& context);
     ChangeList mergeDeletions(const MergeContext& context);
+    // mergeDeletions for the merge window: a row for every deletion, applied only when ticked
+    ChangeList mergeSelectedDeletions(const MergeContext& context);
     ChangeList mergeMetadata(const MergeContext& context);
     // Versions dropped by the history limits because of a merge
     struct DroppedHistory
@@ -198,6 +207,13 @@ private:
     QString originalPath(const Entry* entry) const;
 
     QHash<Change::Key, bool> m_selection;
+    // setSelection was called: the merge window's rules for deletions apply (see setSelection)
+    bool m_selectionActive = false;
+    // Deletions are merged (Synchronize mode) with the merge window's rules
+    bool m_selectDeletions = false;
+    // Your deletion times, and the items deleted in yours but still in incoming (true for a group)
+    QHash<QUuid, QDateTime> m_targetDeletionTimes;
+    QHash<QUuid, bool> m_deletedInTarget;
     // Don't log conflict warnings (while working out a row before making the change)
     bool m_quiet = false;
     bool isTicked(const Change::Key& key, bool tickedByDefault) const;

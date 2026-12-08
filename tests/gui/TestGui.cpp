@@ -757,6 +757,110 @@ void TestGui::testMergeDialogWarnings()
     QVERIFY(!compareTitle->text().contains(redName));
 }
 
+void TestGui::testMergeDialogDeletions()
+{
+    // Deletions are rows: deleted on incoming starts unticked, deleted in yours (comes back) ticked;
+    // ticking a deleted group ticks what's inside, unticking something inside unticks the group
+    auto day = [](int d) { return QDateTime(QDate(2020, 1, d), QTime(9, 0), QTimeZone::UTC); };
+    auto addEntry = [&](Group* group, const QUuid& uuid, const QString& title) {
+        auto* entry = new Entry();
+        entry->setUpdateTimeinfo(false);
+        entry->setUuid(uuid);
+        entry->setTitle(title);
+        entry->setGroup(group);
+        TimeInfo timeInfo;
+        timeInfo.setLastModificationTime(day(2));
+        timeInfo.setLocationChanged(day(1));
+        entry->setTimeInfo(timeInfo);
+    };
+    QSharedPointer<Database> yours(new Database());
+    QSharedPointer<Database> incoming(new Database());
+    incoming->rootGroup()->setUuid(yours->rootGroup()->uuid());
+    const auto router = QUuid::createUuid();
+    const auto tablet = QUuid::createUuid();
+    const auto phone = QUuid::createUuid();
+    const auto forum = QUuid::createUuid();
+    auto* devices = new Group();
+    devices->setUuid(QUuid::createUuid());
+    devices->setName("Devices");
+    devices->setParent(yours->rootGroup());
+    addEntry(yours->rootGroup(), router, "Router");
+    addEntry(devices, tablet, "Tablet");
+    addEntry(devices, phone, "Phone");
+    // Adding entries updates the group's time: set it afterwards
+    TimeInfo groupTime;
+    groupTime.setLastModificationTime(day(2));
+    groupTime.setLocationChanged(day(1));
+    devices->setTimeInfo(groupTime);
+    addEntry(incoming->rootGroup(), forum, "Forum");
+    incoming->setDeletedObjects({{router, day(5)}, {devices->uuid(), day(5)}, {tablet, day(5)}, {phone, day(5)}});
+    yours->setDeletedObjects({{forum, day(5)}});
+    const auto devicesUuid = devices->uuid();
+
+    QPointer<MergeDialog> dialog = new MergeDialog(incoming, yours);
+    auto* changeTable = dialog->findChild<QTableWidget*>("changeTable");
+    QVERIFY(changeTable);
+    auto rowOf = [&](const QString& text) {
+        for (int row = 0; row < changeTable->rowCount(); ++row) {
+            for (int column = 1; column < changeTable->columnCount(); ++column) {
+                if (changeTable->item(row, column)->text() == text) {
+                    return row;
+                }
+            }
+        }
+        return -1;
+    };
+    auto hasText = [&](const QString& rowText, const QString& text) {
+        const int row = rowOf(rowText);
+        for (int column = 1; column < changeTable->columnCount(); ++column) {
+            if (changeTable->item(row, column)->text() == text) {
+                return true;
+            }
+        }
+        return false;
+    };
+    // The group's own row says "Group" in the Title column; its path is also on the rows inside it
+    const QString devicesRow = "Group";
+    auto check = [&](const QString& text) { return changeTable->item(rowOf(text), 0)->checkState(); };
+    auto setCheck = [&](const QString& text, Qt::CheckState state) {
+        changeTable->item(rowOf(text), 0)->setCheckState(state);
+    };
+    QVERIFY(hasText(devicesRow, devices->fullPath()));
+    QVERIFY(hasText(devicesRow, "Deleted on incoming: deleted only if ticked"));
+    QVERIFY(hasText("Router", "Deleted on incoming: deleted only if ticked"));
+    QVERIFY(hasText("Forum", "Deleted in yours: comes back if ticked"));
+    QCOMPARE(check("Router"), Qt::Unchecked);
+    QCOMPARE(check(devicesRow), Qt::Unchecked);
+    QCOMPARE(check("Tablet"), Qt::Unchecked);
+    QCOMPARE(check("Forum"), Qt::Checked);
+    // The list of deleted items is bookkeeping: no checkbox
+    QVERIFY(!changeTable->item(rowOf("Changed deleted objects"), 0)->data(Qt::CheckStateRole).isValid());
+
+    setCheck(devicesRow, Qt::Checked);
+    QCOMPARE(check("Tablet"), Qt::Checked);
+    QCOMPARE(check("Phone"), Qt::Checked);
+    setCheck("Phone", Qt::Unchecked);
+    QCOMPARE(check(devicesRow), Qt::Unchecked);
+    QCOMPARE(check("Tablet"), Qt::Checked);
+    setCheck(devicesRow, Qt::Checked);
+    QCOMPARE(check("Phone"), Qt::Checked);
+
+    QTest::failOnWarning(QRegularExpression("Merge results differed"));
+    auto* buttonBox = dialog->findChild<QDialogButtonBox*>("buttonBox");
+    QTest::mouseClick(buttonBox->button(QDialogButtonBox::Ok), Qt::LeftButton);
+    QTRY_VERIFY(dialog.isNull());
+
+    auto* root = yours->rootGroup();
+    QVERIFY(root->findEntryByUuid(router));
+    QVERIFY(!root->findGroupByUuid(devicesUuid));
+    QVERIFY(!root->findEntryByUuid(tablet));
+    QVERIFY(!root->findEntryByUuid(phone));
+    QVERIFY(root->findEntryByUuid(forum));
+    QVERIFY(!yours->containsDeletedObject(forum));
+    QVERIFY(!yours->containsDeletedObject(router));
+    QVERIFY(yours->containsDeletedObject(devicesUuid));
+}
+
 void TestGui::testMergeDialogSelection()
 {
     // Each row has a checkbox on the left; only ticked rows are merged

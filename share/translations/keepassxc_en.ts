@@ -6817,10 +6817,6 @@ This version is not meant for production use.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Deleted (incoming deletion is newer)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Contents unchanged, incoming older versions added to history</source>
         <translation type="unfinished"></translation>
     </message>
@@ -6838,6 +6834,22 @@ This version is not meant for production use.</source>
     </message>
     <message>
         <source>Plugin Data</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted on incoming, but yours changed since: deleted only if ticked</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted in yours, but changed on incoming since: comes back if ticked</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted in yours: comes back if ticked</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted on incoming: deleted only if ticked</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -6951,6 +6963,14 @@ This version is not meant for production use.</source>
     </message>
     <message>
         <source>Icon</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Kept, changed after the deletion</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted in the current database</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

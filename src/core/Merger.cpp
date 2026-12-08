@@ -73,12 +73,13 @@ Merger::Change::Key Merger::Change::key() const
 
 bool Merger::Change::tickedByDefault() const
 {
-    return m_outcome != Outcome::SameTimestampConflict;
+    return m_outcome != Outcome::SameTimestampConflict && m_type != Type::Deleted;
 }
 
 void Merger::setSelection(const QHash<Change::Key, bool>& ticked)
 {
     m_selection = ticked;
+    m_selectionActive = true;
 }
 
 bool Merger::isTicked(const Change::Key& key, bool tickedByDefault) const
@@ -237,6 +238,10 @@ QString Merger::Change::outcomeString() const
         return tr("Current version kept, only history added");
     case Outcome::SameTimestampConflict:
         return tr("Conflict, requires manual edit");
+    case Outcome::TargetNewerThanDeletion:
+        return tr("Kept, changed after the deletion");
+    case Outcome::DeletedInTarget:
+        return tr("Deleted in the current database");
     case Outcome::None:
         break;
     }
@@ -341,11 +346,20 @@ Merger::ChangeList Merger::merge(bool dryRun)
 {
     m_dryRun = dryRun;
     recordOriginalPaths();
+    const auto mode = m_mode == Group::Default ? m_context.m_targetGroup->mergeMode() : m_mode;
+    m_selectDeletions = m_selectionActive && mode == Group::Synchronize;
+    m_targetDeletionTimes.clear();
+    m_deletedInTarget.clear();
+    if (m_selectDeletions) {
+        for (const auto& object : m_context.m_targetDb->deletedObjects()) {
+            m_targetDeletionTimes.insert(object.uuid, object.deletionTime);
+        }
+    }
     // Order of merge steps is important - it is possible that we
     // create some items before deleting them afterwards
     ChangeList changes;
     changes << mergeGroup(m_context);
-    changes << mergeDeletions(m_context);
+    changes << (m_selectDeletions ? mergeSelectedDeletions(m_context) : mergeDeletions(m_context));
     changes << mergeMetadata(m_context);
 
     // At this point we have a list of changes we may want to show the user
@@ -368,6 +382,15 @@ Merger::ChangeList Merger::mergeGroup(const MergeContext& context)
             changes << Change(Change::Type::Added, *sourceEntry)
                            .setTimes({}, sourceEntry->timeInfo().lastModificationTime())
                            .setDecidedBy(Change::DecidedBy::NotInTarget);
+            if (m_targetDeletionTimes.contains(sourceEntry->uuid())) {
+                // Deleted in yours: it only comes back when ticked
+                changes.last()
+                    .setOutcome(Change::Outcome::DeletedInTarget)
+                    .setTimes(m_targetDeletionTimes.value(sourceEntry->uuid()),
+                              sourceEntry->timeInfo().lastModificationTime())
+                    .setDecidedBy(Change::DecidedBy::DeletionTime);
+                m_deletedInTarget.insert(sourceEntry->uuid(), false);
+            }
             if (!m_dryRun && isTicked(changes.last())) {
                 targetEntry = sourceEntry->clone(Entry::CloneIncludeHistory);
                 moveEntry(targetEntry, context.m_targetGroup);
@@ -412,6 +435,15 @@ Merger::ChangeList Merger::mergeGroup(const MergeContext& context)
                           tr("Number of entries in group: %1").arg(QString::number(sourceChildGroup->entries().size())))
                        .setTimes({}, sourceChildGroup->timeInfo().lastModificationTime())
                        .setDecidedBy(Change::DecidedBy::NotInTarget);
+            if (m_targetDeletionTimes.contains(sourceChildGroup->uuid())) {
+                // Deleted in yours: it only comes back when ticked
+                changes.last()
+                    .setOutcome(Change::Outcome::DeletedInTarget)
+                    .setTimes(m_targetDeletionTimes.value(sourceChildGroup->uuid()),
+                              sourceChildGroup->timeInfo().lastModificationTime())
+                    .setDecidedBy(Change::DecidedBy::DeletionTime);
+                m_deletedInTarget.insert(sourceChildGroup->uuid(), true);
+            }
             skipGroup = !isTicked(changes.last());
             // Create the target group, it will be cleaned up later if in dry run mode
             targetChildGroup = sourceChildGroup->clone(Entry::CloneNoFlags, Group::CloneNoFlags);
@@ -1067,6 +1099,127 @@ Merger::ChangeList Merger::mergeDeletions(const MergeContext& context)
         }
     }
 
+    return changes;
+}
+
+Merger::ChangeList Merger::mergeSelectedDeletions(const MergeContext& context)
+{
+    // Like mergeDeletions, with the merge window's rules. Every deletion is a row whatever is ticked, so a
+    // real merge reports the same rows as its preview; a deletion is made (and recorded) only when ticked
+    ChangeList changes;
+    QHash<QUuid, DeletedObject> merged;
+    QList<QUuid> order;
+    for (const auto& object : context.m_targetDb->deletedObjects() + context.m_sourceDb->deletedObjects()) {
+        if (!merged.contains(object.uuid)) {
+            merged.insert(object.uuid, object);
+            order << object.uuid;
+        } else if (merged[object.uuid].deletionTime > object.deletionTime) {
+            // Every deletion gets the earliest date
+            merged[object.uuid] = object;
+        }
+    }
+
+    // The deletion records after the merge, and as they would be with every row ticked (that decides the
+    // "Changed deleted objects" row, so it doesn't depend on the ticks)
+    QList<DeletedObject> records;
+    QSet<QUuid> allTickedRecords;
+    QList<Entry*> entries;
+    QList<Group*> groups;
+    for (const auto& uuid : order) {
+        const auto& object = merged[uuid];
+        if (m_deletedInTarget.contains(uuid)) {
+            // Deleted in yours, still in incoming: its "Added" row decides. Ticked, it came back, so the
+            // deletion record goes; unticked, it stays deleted
+            if (!isTicked({uuid, Change::Type::Added, m_deletedInTarget.value(uuid)}, true)) {
+                records << object;
+            }
+            continue;
+        }
+        if (auto* entry = context.m_targetRootGroup->findEntryByUuid(uuid)) {
+            entries << entry;
+        } else if (auto* group = context.m_targetRootGroup->findGroupByUuid(uuid)) {
+            groups << group;
+        } else {
+            records << object;
+            allTickedRecords.insert(uuid);
+        }
+    }
+
+    // Items with a deletion row; a group gets one only when everything inside it has one
+    QSet<QUuid> withRow;
+    auto deletionRow = [&](Change change, const TimeInfo& timeInfo, const DeletedObject& object) {
+        change.setTimes(timeInfo.lastModificationTime(), object.deletionTime)
+            .setDecidedBy(Change::DecidedBy::DeletionTime);
+        if (timeInfo.lastModificationTime() > object.deletionTime) {
+            // Changed in yours after the deletion: kept unless ticked
+            change.setOutcome(Change::Outcome::TargetNewerThanDeletion);
+        }
+        changes << change;
+        withRow.insert(object.uuid);
+        allTickedRecords.insert(object.uuid);
+        return isTicked(change);
+    };
+
+    for (auto* entry : asConst(entries)) {
+        const auto& object = merged[entry->uuid()];
+        const auto change =
+            Change(Change::Type::Deleted, *entry, tr("Explicit deletion")).setGroup(originalPath(entry));
+        if (deletionRow(change, entry->timeInfo(), object)) {
+            records << object;
+            if (!m_dryRun) {
+                eraseEntry(entry);
+            }
+        }
+    }
+
+    // Groups inside other groups first: a group can only go once everything inside it has gone
+    auto depth = [](const Group* group) {
+        int levels = 0;
+        for (auto* parent = group->parentGroup(); parent; parent = parent->parentGroup()) {
+            ++levels;
+        }
+        return levels;
+    };
+    std::stable_sort(groups.begin(), groups.end(), [&](const Group* a, const Group* b) { return depth(a) > depth(b); });
+    for (auto* group : asConst(groups)) {
+        const auto& object = merged[group->uuid()];
+        // Decided by the rows, not by what is left, so the preview (where nothing is deleted) and the real
+        // merge (where the ticked contents are already gone) agree
+        const auto entriesInside = group->entriesRecursive(false);
+        const auto groupsInside = group->groupsRecursive(false);
+        const bool allInsideHaveRows =
+            std::all_of(entriesInside.cbegin(),
+                        entriesInside.cend(),
+                        [&](const Entry* entry) { return withRow.contains(entry->uuid()); })
+            && std::all_of(groupsInside.cbegin(), groupsInside.cend(), [&](const Group* inside) {
+                   return withRow.contains(inside->uuid());
+               });
+        if (!allInsideHaveRows) {
+            // Something inside it stays, so the group stays too (as in mergeDeletions)
+            continue;
+        }
+        const auto change =
+            Change(Change::Type::Deleted, *group, tr("Explicit deletion")).setGroup(originalPath(group));
+        // A ticked group only goes once it's empty: the merge window ticks everything inside it too
+        if (deletionRow(change, group->timeInfo(), object)
+            && (m_dryRun || (entriesInside.isEmpty() && groupsInside.isEmpty()))) {
+            records << object;
+            if (!m_dryRun) {
+                eraseGroup(group);
+            }
+        }
+    }
+
+    QSet<QUuid> currentRecords;
+    for (const auto& object : context.m_targetDb->deletedObjects()) {
+        currentRecords.insert(object.uuid);
+    }
+    if (allTickedRecords != currentRecords) {
+        changes << Change(Change::Type::Metadata, tr("Changed deleted objects"));
+    }
+    if (!m_dryRun && records != context.m_targetDb->deletedObjects()) {
+        context.m_targetDb->setDeletedObjects(records);
+    }
     return changes;
 }
 

@@ -474,6 +474,13 @@ QString MergeDialog::outcomeText(const Merger::Change& change) const
         return tr("Contents unchanged, incoming older versions added to history");
     case Outcome::SameTimestampConflict:
         return tr("Conflict (same time), yours kept: check manually");
+    case Outcome::TargetNewerThanDeletion:
+        return tr("Deleted on incoming, but yours changed since: deleted only if ticked");
+    case Outcome::DeletedInTarget:
+        // The yours time of this row is your deletion time
+        return change.sourceTime() > change.targetTime()
+                   ? tr("Deleted in yours, but changed on incoming since: comes back if ticked")
+                   : tr("Deleted in yours: comes back if ticked");
     case Outcome::None:
         break;
     }
@@ -509,7 +516,7 @@ QString MergeDialog::outcomeText(const Merger::Change& change) const
     case Merger::Change::Type::Deleted:
         return change.decidedBy() == Merger::Change::DecidedBy::ParentDeleted
                    ? tr("Deleted (its group was deleted on incoming)")
-                   : tr("Deleted (incoming deletion is newer)");
+                   : tr("Deleted on incoming: deleted only if ticked");
     default:
         break;
     }
@@ -603,7 +610,11 @@ void MergeDialog::updateChangeTable()
     Q_ASSERT(m_sourceDatabase.get());
     Q_ASSERT(m_targetDatabase.get());
 
-    m_changes = Merger(m_sourceDatabase.data(), m_targetDatabase.get()).merge(true);
+    // Deletions are merged too (Synchronize mode), each as a row that is applied only when ticked
+    Merger preview(m_sourceDatabase.data(), m_targetDatabase.get());
+    preview.setForcedMergeMode(Group::Synchronize);
+    preview.setSelection({});
+    m_changes = preview.merge(true);
     setupSelection();
 
     // Fill the table unsorted, otherwise rows move while they are being added
@@ -625,7 +636,8 @@ void MergeDialog::updateChangeTable()
         for (auto column : allColumns) {
             auto* item = new ChangeTableItem(cellValue(change, column));
             item->setData(ChangeIndexRole, row);
-            if (column == MergeDialogColumns::Selected) {
+            // Database-wide bookkeeping (e.g. the list of deleted items) follows the other rows: no checkbox
+            if (column == MergeDialogColumns::Selected && change.type() != Merger::Change::Type::Metadata) {
                 item->setFlags((item->flags() | Qt::ItemIsUserCheckable) & ~Qt::ItemIsEditable);
                 item->setCheckState(m_ticked.value(row, true) ? Qt::Checked : Qt::Unchecked);
                 item->setToolTip(tr("Ticked: the change is merged. Not ticked: yours stays as it is."));
@@ -944,12 +956,40 @@ void MergeDialog::setupSelection()
     m_ticked.clear();
     m_newParentRow.fill(-1, m_changes.size());
     m_newGroupContents.clear();
+    m_deletedParentRow.fill(-1, m_changes.size());
+    m_deletedGroupContents.clear();
     QHash<QUuid, int> newGroupRows;
+    QHash<QUuid, int> deletedGroupRows;
     for (int index = 0; index < m_changes.size(); ++index) {
         const auto& change = m_changes[index];
         m_ticked << change.tickedByDefault();
         if (change.type() == Merger::Change::Type::Added && change.isGroup()) {
             newGroupRows.insert(change.uuid(), index);
+        }
+        if (change.type() == Merger::Change::Type::Deleted && change.isGroup()) {
+            deletedGroupRows.insert(change.uuid(), index);
+        }
+    }
+    // Deletions inside a deleted group: find the nearest deleted group above each one (in yours)
+    for (int index = 0; index < m_changes.size(); ++index) {
+        const auto& change = m_changes[index];
+        if (change.type() != Merger::Change::Type::Deleted || !m_targetDatabase) {
+            continue;
+        }
+        const Group* parent = nullptr;
+        if (change.isGroup()) {
+            if (const auto* group = m_targetDatabase->rootGroup()->findGroupByUuid(change.uuid())) {
+                parent = group->parentGroup();
+            }
+        } else if (const auto* entry = m_targetDatabase->rootGroup()->findEntryByUuid(change.uuid())) {
+            parent = entry->group();
+        }
+        for (; parent; parent = parent->parentGroup()) {
+            if (const auto it = deletedGroupRows.constFind(parent->uuid()); it != deletedGroupRows.constEnd()) {
+                m_deletedParentRow[index] = it.value();
+                m_deletedGroupContents[it.value()] << index;
+                break;
+            }
         }
     }
     // Added items inside a new group depend on it: find the nearest new group above each one
@@ -995,11 +1035,17 @@ void MergeDialog::setTicked(int index, bool ticked)
     if (ticked) {
         // Something inside a new group needs that group
         setTicked(m_newParentRow.value(index, -1), true);
+        // Deleting a group deletes everything inside it
+        for (int inside : m_deletedGroupContents.value(index)) {
+            setTicked(inside, true);
+        }
     } else {
         // Without the new group, nothing inside it can be added
         for (int inside : m_newGroupContents.value(index)) {
             setTicked(inside, false);
         }
+        // Keeping something inside a deleted group keeps the group too
+        setTicked(m_deletedParentRow.value(index, -1), false);
     }
 }
 
@@ -1038,6 +1084,7 @@ void MergeDialog::performMerge()
         selection.insert(m_changes[index].key(), m_ticked.value(index, true));
     }
     Merger merger(m_sourceDatabase.data(), m_targetDatabase.data());
+    merger.setForcedMergeMode(Group::Synchronize);
     merger.setSelection(selection);
     auto changes = merger.merge();
     if (changes != m_changes) {
