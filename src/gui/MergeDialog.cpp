@@ -475,7 +475,7 @@ QString MergeDialog::outcomeText(const Merger::Change& change) const
         }
         return tr("Incoming is newer, history added");
     case Outcome::IncomingAddedToHistory:
-        return tr("Yours is newer, incoming goes to history");
+        return tr("Yours is newer, history added");
     case Outcome::IncomingHistoryOnly:
         return tr("No changes, history added");
     case Outcome::SameTimestampConflict:

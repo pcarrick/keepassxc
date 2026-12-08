@@ -718,7 +718,7 @@ void TestGui::testMergeDialogWarnings()
     QVERIFY(changeTable->item(replacedRow, outcome)->foreground() != red);
 
     // The Outcome column says which side wins
-    QCOMPARE(changeTable->item(fullRow, outcome)->text(), QString("Yours is newer, incoming goes to history"));
+    QCOMPARE(changeTable->item(fullRow, outcome)->text(), QString("Yours is newer, history added"));
     QCOMPARE(changeTable->item(conflictRow, outcome)->text(),
              QString("Conflict (same time), yours kept: check manually"));
     QCOMPARE(changeTable->item(replacedRow, outcome)->text(), QString("Incoming is newer, history added"));

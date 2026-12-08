@@ -6817,10 +6817,6 @@ This version is not meant for production use.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Yours is newer, incoming goes to history</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Deleted on incoming, modified, deleted if ticked</source>
         <translation type="unfinished"></translation>
     </message>
@@ -6858,6 +6854,10 @@ This version is not meant for production use.</source>
     </message>
     <message>
         <source>Incoming is newer, history added</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Yours is newer, history added</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
