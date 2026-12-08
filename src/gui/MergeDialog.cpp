@@ -562,12 +562,6 @@ QString MergeDialog::cellValue(const Merger::Change& change, MergeDialogColumns 
         }
         break;
     case MergeDialogColumns::Details: {
-        // The list of deleted items isn't shown anywhere else: say what it is
-        if (isDeletedObjectsRow(change)) {
-            return QString("%1. %2").arg(change.details(),
-                                         tr("Deleted items list: KeePassXC's record of what was deleted, used by "
-                                            "merges. Not shown anywhere else; nothing to choose here."));
-        }
         // Warn in the row when the history limits drop older versions; the full text is in the tooltip
         // and above the comparison pane
         if (change.droppedHistoryString().isEmpty()) {
@@ -848,13 +842,25 @@ void MergeDialog::updateComparePane()
         }
     }
 
-    const auto name = change->title().isEmpty() ? change->group() : change->title();
+    // Database-wide rows have no title or group: their details name them
+    auto name = change->title().isEmpty() ? change->group() : change->title();
+    if (name.isEmpty()) {
+        name = change->details();
+    }
     const auto summary = outcomeText(*change);
     auto summaryHtml = summary.toHtmlEscaped();
     if (change->outcome() == Merger::Change::Outcome::SameTimestampConflict) {
         summaryHtml = QString("<span style=\"color: %1\">%2</span>").arg(warningColor().name(), summaryHtml);
     }
-    auto title = QString("<b>%1</b>: %2").arg(name.toHtmlEscaped(), summaryHtml);
+    auto title = summary.isEmpty() ? QString("<b>%1</b>").arg(name.toHtmlEscaped())
+                                   : QString("<b>%1</b>: %2").arg(name.toHtmlEscaped(), summaryHtml);
+    // The list of deleted items isn't shown anywhere else: say what it is
+    if (isDeletedObjectsRow(*change)) {
+        title += QString("<br>")
+                 + tr("Deleted items list: KeePassXC's record of what was deleted, used by merges. "
+                      "Not shown anywhere else; nothing to choose here.")
+                       .toHtmlEscaped();
+    }
     if (!decision.isEmpty()) {
         const auto decidedBy =
             decidingField.isEmpty()
