@@ -708,7 +708,8 @@ void TestGui::testMergeDialogWarnings()
 
     const QBrush red(MergeDialog::warningColor());
     const int fullRow = rowOf("Full");
-    QVERIFY(changeTable->item(fullRow, details)->text().contains("History limit: 2 of your and 1 incoming"));
+    QVERIFY(changeTable->item(fullRow, details)->text().endsWith("⚠ History Limit"));
+    QVERIFY(changeTable->item(fullRow, details)->toolTip().contains("History limit: 2 of your and 1 incoming"));
     QCOMPARE(changeTable->item(fullRow, details)->foreground(), red);
     QVERIFY(changeTable->item(fullRow, outcome)->foreground() != red);
     const int conflictRow = rowOf("Conflict");

@@ -568,11 +568,12 @@ QString MergeDialog::cellValue(const Merger::Change& change, MergeDialogColumns 
                                          tr("Deleted items list: KeePassXC's record of what was deleted, used by "
                                             "merges. Not shown anywhere else; nothing to choose here."));
         }
-        // Warn in the row when the history limits drop older versions
-        const auto dropped = change.droppedHistoryString();
-        if (dropped.isEmpty()) {
+        // Warn in the row when the history limits drop older versions; the full text is in the tooltip
+        // and above the comparison pane
+        if (change.droppedHistoryString().isEmpty()) {
             return change.details();
         }
+        const auto dropped = tr("History Limit");
         return change.details().isEmpty() ? QString("⚠ %1").arg(dropped)
                                           : QString("%1; ⚠ %2").arg(change.details(), dropped);
     }
@@ -675,6 +676,9 @@ void MergeDialog::updateChangeTable()
                     && change.outcome() == Merger::Change::Outcome::SameTimestampConflict)) {
                 item->setForeground(warningColor());
                 item->setData(WarningRole, true);
+                if (column == MergeDialogColumns::Details) {
+                    item->setToolTip(change.droppedHistoryString());
+                }
             }
             m_ui->changeTable->setItem(row, columnIndex(column), item);
         }

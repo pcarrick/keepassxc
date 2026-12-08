@@ -6860,6 +6860,10 @@ This version is not meant for production use.</source>
         <source>KeePassXC keeps a list of deleted items so a merge can tell deleted from never existed. This merge updates that list.</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>History Limit</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>Merger</name>
