@@ -6852,6 +6852,14 @@ This version is not meant for production use.</source>
         <source>Deleted on incoming: deleted only if ticked</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Deleted items list: KeePassXC&apos;s record of what was deleted, used by merges. Not shown anywhere else; nothing to choose here.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>KeePassXC keeps a list of deleted items so a merge can tell deleted from never existed. This merge updates that list.</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>Merger</name>

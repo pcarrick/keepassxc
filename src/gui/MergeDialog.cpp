@@ -46,6 +46,12 @@ namespace
     // A cell whose text is a warning: it stays red when its row is greyed out
     constexpr int WarningRole = Qt::UserRole + 2;
 
+    // The row reporting a change to the database's list of deleted items
+    bool isDeletedObjectsRow(const Merger::Change& change)
+    {
+        return change.type() == Merger::Change::Type::Metadata && change.details() == Merger::deletedObjectsDetails();
+    }
+
     // Sorts date cells by their date instead of their text, with empty dates always at the bottom
     class ChangeTableItem : public QTableWidgetItem
     {
@@ -556,6 +562,12 @@ QString MergeDialog::cellValue(const Merger::Change& change, MergeDialogColumns 
         }
         break;
     case MergeDialogColumns::Details: {
+        // The list of deleted items isn't shown anywhere else: say what it is
+        if (isDeletedObjectsRow(change)) {
+            return QString("%1. %2").arg(change.details(),
+                                         tr("Deleted items list: KeePassXC's record of what was deleted, used by "
+                                            "merges. Not shown anywhere else; nothing to choose here."));
+        }
         // Warn in the row when the history limits drop older versions
         const auto dropped = change.droppedHistoryString();
         if (dropped.isEmpty()) {
@@ -641,6 +653,10 @@ void MergeDialog::updateChangeTable()
                 item->setFlags((item->flags() | Qt::ItemIsUserCheckable) & ~Qt::ItemIsEditable);
                 item->setCheckState(m_ticked.value(row, true) ? Qt::Checked : Qt::Unchecked);
                 item->setToolTip(tr("Ticked: the change is merged. Not ticked: yours stays as it is."));
+            }
+            if (isDeletedObjectsRow(change)) {
+                item->setToolTip(tr("KeePassXC keeps a list of deleted items so a merge can tell deleted from never "
+                                    "existed. This merge updates that list."));
             }
             if (column == MergeDialogColumns::TargetTime) {
                 item->setData(SortDateRole, change.targetTime());

@@ -1093,7 +1093,7 @@ Merger::ChangeList Merger::mergeDeletions(const MergeContext& context)
     }
     // Put every deletion to the earliest date of deletion
     if (deletions != context.m_targetDb->deletedObjects()) {
-        changes << Change(Change::Type::Metadata, tr("Changed deleted objects"));
+        changes << Change(Change::Type::Metadata, deletedObjectsDetails());
         if (!m_dryRun) {
             context.m_targetDb->setDeletedObjects(deletions);
         }
@@ -1215,12 +1215,17 @@ Merger::ChangeList Merger::mergeSelectedDeletions(const MergeContext& context)
         currentRecords.insert(object.uuid);
     }
     if (allTickedRecords != currentRecords) {
-        changes << Change(Change::Type::Metadata, tr("Changed deleted objects"));
+        changes << Change(Change::Type::Metadata, deletedObjectsDetails());
     }
     if (!m_dryRun && records != context.m_targetDb->deletedObjects()) {
         context.m_targetDb->setDeletedObjects(records);
     }
     return changes;
+}
+
+QString Merger::deletedObjectsDetails()
+{
+    return tr("Changed deleted objects");
 }
 
 Merger::ChangeList Merger::mergeMetadata(const MergeContext& context)

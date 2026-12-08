@@ -833,8 +833,18 @@ void TestGui::testMergeDialogDeletions()
     QCOMPARE(check(devicesRow), Qt::Unchecked);
     QCOMPARE(check("Tablet"), Qt::Unchecked);
     QCOMPARE(check("Forum"), Qt::Checked);
-    // The list of deleted items is bookkeeping: no checkbox
-    QVERIFY(!changeTable->item(rowOf("Changed deleted objects"), 0)->data(Qt::CheckStateRole).isValid());
+    // The list of deleted items is bookkeeping: no checkbox, and a note saying what it is
+    int deletedObjectsRow = -1;
+    for (int row = 0; row < changeTable->rowCount(); ++row) {
+        for (int column = 1; column < changeTable->columnCount(); ++column) {
+            if (changeTable->item(row, column)->text().startsWith("Changed deleted objects. Deleted items list:")) {
+                deletedObjectsRow = row;
+            }
+        }
+    }
+    QVERIFY(deletedObjectsRow >= 0);
+    QVERIFY(!changeTable->item(deletedObjectsRow, 0)->data(Qt::CheckStateRole).isValid());
+    QVERIFY(changeTable->item(deletedObjectsRow, 1)->toolTip().contains("list of deleted items"));
 
     setCheck(devicesRow, Qt::Checked);
     QCOMPARE(check("Tablet"), Qt::Checked);

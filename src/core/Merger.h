@@ -152,6 +152,8 @@ public:
     // Synchronize mode: each deletion is a row, applied only when ticked, and an item deleted in yours but
     // still in incoming is a "deleted in yours" row instead of being added and deleted again
     void setSelection(const QHash<Change::Key, bool>& ticked);
+    // Details of the Metadata row reported when the list of deleted items changes
+    static QString deletedObjectsDetails();
 
 private:
     struct MergeContext
