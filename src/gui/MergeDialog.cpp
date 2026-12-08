@@ -502,9 +502,7 @@ QString MergeDialog::outcomeText(const Merger::Change& change) const
         }
         return newName.isEmpty() ? tr("Incoming is newer") : tr("Renamed, incoming is newer");
     case Merger::Change::Type::Deleted:
-        return change.decidedBy() == Merger::Change::DecidedBy::ParentDeleted
-                   ? tr("Deleted (its group was deleted on incoming)")
-                   : tr("Deleted on incoming: deleted if ticked");
+        return tr("Deleted on incoming: deleted if ticked");
     default:
         break;
     }
@@ -811,9 +809,8 @@ void MergeDialog::updateComparePane()
                        .arg(Clock::toString(change->sourceTime().toLocalTime()),
                             Clock::toString(change->targetTime().toLocalTime()));
         break;
+    // Only the merge's handling of deletions without the window uses ParentDeleted
     case DecidedBy::ParentDeleted:
-        decision = tr("its group was deleted on incoming");
-        break;
     case DecidedBy::None:
         break;
     }

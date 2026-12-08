@@ -6750,10 +6750,6 @@ This version is not meant for production use.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>its group was deleted on incoming</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Decided by: %1</source>
         <translation type="unfinished"></translation>
     </message>
@@ -6786,10 +6782,6 @@ This version is not meant for production use.</source>
     </message>
     <message>
         <source>Conflict (same time), yours kept: check manually</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Deleted (its group was deleted on incoming)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
