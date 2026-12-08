@@ -43,6 +43,8 @@ namespace
     constexpr int SortDateRole = Qt::UserRole;
     // Role holding the row's index into the change list, which stays valid after sorting
     constexpr int ChangeIndexRole = Qt::UserRole + 1;
+    // A cell whose text is a warning: it stays red when its row is greyed out
+    constexpr int WarningRole = Qt::UserRole + 2;
 
     // Sorts date cells by their date instead of their text, with empty dates always at the bottom
     class ChangeTableItem : public QTableWidgetItem
@@ -644,9 +646,11 @@ void MergeDialog::updateChangeTable()
                 || (column == MergeDialogColumns::Outcome
                     && change.outcome() == Merger::Change::Outcome::SameTimestampConflict)) {
                 item->setForeground(warningColor());
+                item->setData(WarningRole, true);
             }
             m_ui->changeTable->setItem(row, columnIndex(column), item);
         }
+        showTick(row, m_ticked.value(row, true));
         // Mark the newer of the two modification times in bold
         if (change.targetTime().isValid() && change.sourceTime().isValid()
             && change.targetTime() != change.sourceTime()) {
@@ -984,6 +988,7 @@ void MergeDialog::setTicked(int index, bool ticked)
         auto* item = m_ui->changeTable->item(row, column);
         if (item && item->data(ChangeIndexRole).toInt() == index) {
             item->setCheckState(ticked ? Qt::Checked : Qt::Unchecked);
+            showTick(row, ticked);
             break;
         }
     }
@@ -994,6 +999,18 @@ void MergeDialog::setTicked(int index, bool ticked)
         // Without the new group, nothing inside it can be added
         for (int inside : m_newGroupContents.value(index)) {
             setTicked(inside, false);
+        }
+    }
+}
+
+void MergeDialog::showTick(int row, bool ticked)
+{
+    // An unticked row is greyed out: it won't be merged. Warnings stay red
+    const QBrush grey(palette().color(QPalette::Disabled, QPalette::Text));
+    for (int column = 0; column < m_ui->changeTable->columnCount(); ++column) {
+        auto* item = m_ui->changeTable->item(row, column);
+        if (item && !item->data(WarningRole).toBool()) {
+            item->setData(Qt::ForegroundRole, ticked ? QVariant() : QVariant(grey));
         }
     }
 }

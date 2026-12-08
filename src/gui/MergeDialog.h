@@ -103,6 +103,7 @@ private:
     bool m_updatingTicks = false;
     void setupSelection();
     void setTicked(int index, bool ticked);
+    void showTick(int row, bool ticked);
     void onChangeItemChanged(QTableWidgetItem* item);
     QSharedPointer<Database> m_sourceDatabase;
     QSharedPointer<Database> m_targetDatabase;

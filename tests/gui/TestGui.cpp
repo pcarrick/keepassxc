@@ -832,6 +832,26 @@ void TestGui::testMergeDialogSelection()
     QCOMPARE(check("Replaced"), Qt::Unchecked);
     QCOMPARE(check("Conflict"), Qt::Checked);
 
+    // Unticked rows are greyed out; a warning stays red
+    const auto grey = dialog->palette().color(QPalette::Disabled, QPalette::Text);
+    auto colorAt = [&](const QString& rowText, const QString& cellText) {
+        const int row = rowOf(rowText);
+        for (int column = 1; column < changeTable->columnCount(); ++column) {
+            if (changeTable->item(row, column)->text() == cellText) {
+                return changeTable->item(row, column)->foreground().color();
+            }
+        }
+        return QColor();
+    };
+    QCOMPARE(colorAt("Replaced", "Replaced"), grey);
+    QVERIFY(colorAt("Conflict", "Conflict") != grey);
+    QCOMPARE(colorAt("Hotel", "Hotel"), grey);
+    setCheck("Conflict", Qt::Unchecked);
+    QCOMPARE(colorAt("Conflict", "Conflict"), grey);
+    QCOMPARE(colorAt("Conflict", "Conflict (same time), yours kept: check manually"), MergeDialog::warningColor());
+    setCheck("Conflict", Qt::Checked);
+    QVERIFY(colorAt("Conflict", "Conflict") != grey);
+
     QTest::failOnWarning(QRegularExpression("Merge results differed"));
     auto* buttonBox = dialog->findChild<QDialogButtonBox*>("buttonBox");
     QTest::mouseClick(buttonBox->button(QDialogButtonBox::Ok), Qt::LeftButton);
