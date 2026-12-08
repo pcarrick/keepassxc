@@ -6832,6 +6832,10 @@ This version is not meant for production use.</source>
         <source>Renamed to %1, incoming wins (newer)</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Plugin Data</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>Merger</name>

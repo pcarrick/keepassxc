@@ -564,6 +564,53 @@ void TestGui::testMergeDatabase()
     QCOMPARE(m_db->rootGroup()->findChildByName("General")->entries().size(), 1);
 }
 
+void TestGui::testMergeDialogPluginData()
+{
+    // The comparison pane lists plugin data names (e.g. browser site permissions), not their values
+    auto day = [](int d) { return QDateTime(QDate(2020, 1, d), QTime(9, 0), QTimeZone::UTC); };
+    const auto uuid = QUuid::createUuid();
+    auto addEntry = [&](Database* db, const QString& password, int modified) {
+        auto* entry = new Entry();
+        entry->setUpdateTimeinfo(false);
+        entry->setUuid(uuid);
+        entry->setTitle("Browser login");
+        entry->setPassword(password);
+        entry->setGroup(db->rootGroup());
+        TimeInfo timeInfo;
+        timeInfo.setLastModificationTime(day(modified));
+        timeInfo.setLocationChanged(day(1));
+        entry->setTimeInfo(timeInfo);
+        return entry;
+    };
+    QSharedPointer<Database> yours(new Database());
+    QSharedPointer<Database> incoming(new Database());
+    auto* yoursEntry = addEntry(yours.data(), "web-1", 20);
+    yoursEntry->customData()->set("KeePassXC-Browser Settings", R"({"Allow":["example.com"]})");
+    addEntry(incoming.data(), "web-2", 22);
+
+    QScopedPointer<MergeDialog> dialog(new MergeDialog(incoming, yours));
+    auto* changeTable = dialog->findChild<QTableWidget*>("changeTable");
+    auto* compareTable = dialog->findChild<QTableWidget*>("compareTable");
+    QVERIFY(changeTable && compareTable);
+    QCOMPARE(changeTable->rowCount(), 1);
+    changeTable->selectRow(0);
+
+    auto rowWithText = [&](const QString& text) {
+        for (int row = 0; row < compareTable->rowCount(); ++row) {
+            if (compareTable->item(row, 1) && compareTable->item(row, 1)->text() == text) {
+                return row;
+            }
+        }
+        return -1;
+    };
+    const int pluginRow = rowWithText("Plugin Data");
+    QVERIFY(pluginRow >= 0);
+    QCOMPARE(compareTable->item(pluginRow, 0)->text(), QString("\u2260"));
+    // Names only, and not the internal last-modified marker
+    QCOMPARE(compareTable->item(pluginRow, 2)->text(), QString("KeePassXC-Browser Settings"));
+    QCOMPARE(compareTable->item(pluginRow, 3)->text(), QString());
+}
+
 void TestGui::testMergeDialogWarnings()
 {
     // A history limit warning and a conflict are red; other rows aren't

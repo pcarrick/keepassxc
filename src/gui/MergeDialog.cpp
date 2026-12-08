@@ -20,6 +20,7 @@
 
 #include "core/Clock.h"
 #include "core/Config.h"
+#include "core/CustomData.h"
 #include "core/Database.h"
 #include "core/Entry.h"
 #include "core/Group.h"
@@ -194,6 +195,15 @@ namespace
                                           : MergeDialog::tr("Never");
     }
 
+    // The entry's plugin data names, without the internal last-modified marker
+    QStringList pluginDataKeys(const Entry* entry)
+    {
+        auto keys = entry->customData()->keys();
+        keys.removeAll(CustomData::LastModified);
+        keys.sort();
+        return keys;
+    }
+
     QList<CompareRow> compareEntries(const Entry* yours, const Entry* incoming)
     {
         using Kind = CompareRow::Kind;
@@ -259,6 +269,22 @@ namespace
                 }
                 return std::all_of(keys.cbegin(), keys.cend(), [a, b](const QString& key) {
                     return a->attributes()->value(key) == b->attributes()->value(key);
+                });
+            });
+        // Plugin data (e.g. the browser extension's site permissions): names only, as in the entry editor
+        addCompareRow<Entry>(
+            rows,
+            MergeDialog::tr("Plugin Data"),
+            yours,
+            incoming,
+            [](const Entry* entry) { return pluginDataKeys(entry).join(", "); },
+            [](const Entry* a, const Entry* b) {
+                const auto keys = pluginDataKeys(a);
+                if (keys != pluginDataKeys(b)) {
+                    return false;
+                }
+                return std::all_of(keys.cbegin(), keys.cend(), [a, b](const QString& key) {
+                    return a->customData()->value(key) == b->customData()->value(key);
                 });
             });
         addCompareRow<Entry>(rows, MergeDialog::tr("History"), yours, incoming, [](const Entry* entry) {
