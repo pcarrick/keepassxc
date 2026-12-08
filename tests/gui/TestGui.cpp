@@ -449,8 +449,7 @@ void TestGui::testMergeDatabase()
     hideHistoryOnly->setChecked(true);
     changeTable->sortByColumn(outcomeColumn, Qt::AscendingOrder);
     for (int row = 0; row < changeTable->rowCount(); ++row) {
-        const bool historyOnly =
-            changeTable->item(row, outcomeColumn)->text() == "Contents unchanged, incoming versions added to history";
+        const bool historyOnly = changeTable->item(row, outcomeColumn)->text() == "No changes, history added";
         QCOMPARE(changeTable->isRowHidden(row), historyOnly);
     }
     hideHistoryOnly->setChecked(false);
@@ -722,7 +721,7 @@ void TestGui::testMergeDialogWarnings()
     QCOMPARE(changeTable->item(fullRow, outcome)->text(), QString("Yours is newer, incoming goes to history"));
     QCOMPARE(changeTable->item(conflictRow, outcome)->text(),
              QString("Conflict (same time), yours kept: check manually"));
-    QCOMPARE(changeTable->item(replacedRow, outcome)->text(), QString("Incoming is newer, yours goes to history"));
+    QCOMPARE(changeTable->item(replacedRow, outcome)->text(), QString("Incoming is newer, history added"));
     QCOMPARE(changeTable->item(rowOf("Moved"), outcome)->text(), QString("Moved, incoming move is newer"));
     int familyRow = -1;
     int archiveRow = -1;

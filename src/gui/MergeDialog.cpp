@@ -473,11 +473,11 @@ QString MergeDialog::outcomeText(const Merger::Change& change) const
         if (!newName.isEmpty()) {
             return tr("Renamed, incoming is newer, yours goes to history");
         }
-        return tr("Incoming is newer, yours goes to history");
+        return tr("Incoming is newer, history added");
     case Outcome::IncomingAddedToHistory:
         return tr("Yours is newer, incoming goes to history");
     case Outcome::IncomingHistoryOnly:
-        return tr("Contents unchanged, incoming versions added to history");
+        return tr("No changes, history added");
     case Outcome::SameTimestampConflict:
         return tr("Conflict (same time), yours kept: check manually");
     case Outcome::TargetNewerThanDeletion:
