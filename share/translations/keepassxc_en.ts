@@ -6785,47 +6785,11 @@ This version is not meant for production use.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Incoming wins (newer), yours goes to history</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Yours kept (newer), incoming goes to history</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Conflict (same time), yours kept: check manually</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Added (not in yours)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Moved (incoming move is newer)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Moved to %1 (incoming move is newer)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Incoming wins (newer)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Deleted (its group was deleted on incoming)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Contents unchanged, incoming older versions added to history</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Renamed to %1, incoming wins (newer), yours goes to history</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Renamed to %1, incoming wins (newer)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -6834,22 +6798,6 @@ This version is not meant for production use.</source>
     </message>
     <message>
         <source>Plugin Data</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Deleted on incoming, but yours changed since: deleted only if ticked</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Deleted in yours, but changed on incoming since: comes back if ticked</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Deleted in yours: comes back if ticked</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Deleted on incoming: deleted only if ticked</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -6862,6 +6810,54 @@ This version is not meant for production use.</source>
     </message>
     <message>
         <source>History Limit</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Renamed, incoming is newer, yours goes to history</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Incoming is newer, yours goes to history</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Yours is newer, incoming goes to history</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Contents unchanged, incoming versions added to history</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted on incoming, modified, deleted if ticked</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted, modified, comes back if ticked</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted, comes back if ticked</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Added, new entry</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Moved, incoming move is newer</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Incoming is newer</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Renamed, incoming is newer</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted on incoming: deleted if ticked</source>
         <translation type="unfinished"></translation>
     </message>
 </context>

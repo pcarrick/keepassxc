@@ -449,8 +449,8 @@ void TestGui::testMergeDatabase()
     hideHistoryOnly->setChecked(true);
     changeTable->sortByColumn(outcomeColumn, Qt::AscendingOrder);
     for (int row = 0; row < changeTable->rowCount(); ++row) {
-        const bool historyOnly = changeTable->item(row, outcomeColumn)->text()
-                                 == "Contents unchanged, incoming older versions added to history";
+        const bool historyOnly =
+            changeTable->item(row, outcomeColumn)->text() == "Contents unchanged, incoming versions added to history";
         QCOMPARE(changeTable->isRowHidden(row), historyOnly);
     }
     hideHistoryOnly->setChecked(false);
@@ -719,11 +719,11 @@ void TestGui::testMergeDialogWarnings()
     QVERIFY(changeTable->item(replacedRow, outcome)->foreground() != red);
 
     // The Outcome column says which side wins
-    QCOMPARE(changeTable->item(fullRow, outcome)->text(), QString("Yours kept (newer), incoming goes to history"));
+    QCOMPARE(changeTable->item(fullRow, outcome)->text(), QString("Yours is newer, incoming goes to history"));
     QCOMPARE(changeTable->item(conflictRow, outcome)->text(),
              QString("Conflict (same time), yours kept: check manually"));
-    QCOMPARE(changeTable->item(replacedRow, outcome)->text(), QString("Incoming wins (newer), yours goes to history"));
-    QCOMPARE(changeTable->item(rowOf("Moved"), outcome)->text(), QString("Moved to Archive (incoming move is newer)"));
+    QCOMPARE(changeTable->item(replacedRow, outcome)->text(), QString("Incoming is newer, yours goes to history"));
+    QCOMPARE(changeTable->item(rowOf("Moved"), outcome)->text(), QString("Moved, incoming move is newer"));
     int familyRow = -1;
     int archiveRow = -1;
     for (int row = 0; row < changeTable->rowCount(); ++row) {
@@ -735,10 +735,9 @@ void TestGui::testMergeDialogWarnings()
         }
     }
     QVERIFY(familyRow >= 0);
-    QCOMPARE(changeTable->item(familyRow, outcome)->text(),
-             QString("Renamed to Family and friends, incoming wins (newer)"));
+    QCOMPARE(changeTable->item(familyRow, outcome)->text(), QString("Renamed, incoming is newer"));
     QVERIFY(archiveRow >= 0);
-    QCOMPARE(changeTable->item(archiveRow, outcome)->text(), QString("Added (not in yours)"));
+    QCOMPARE(changeTable->item(archiveRow, outcome)->text(), QString("Added, new entry"));
     // The moved entry is shown where it is now, in the root group
     QCOMPARE(changeTable->item(rowOf("Moved"), columnOf("Group"))->text(), yours->rootGroup()->fullPath());
     QVERIFY(changeTable->item(replacedRow, details)->foreground() != red);
@@ -827,9 +826,9 @@ void TestGui::testMergeDialogDeletions()
         changeTable->item(rowOf(text), 0)->setCheckState(state);
     };
     QVERIFY(hasText(devicesRow, devices->fullPath()));
-    QVERIFY(hasText(devicesRow, "Deleted on incoming: deleted only if ticked"));
-    QVERIFY(hasText("Router", "Deleted on incoming: deleted only if ticked"));
-    QVERIFY(hasText("Forum", "Deleted in yours: comes back if ticked"));
+    QVERIFY(hasText(devicesRow, "Deleted on incoming: deleted if ticked"));
+    QVERIFY(hasText("Router", "Deleted on incoming: deleted if ticked"));
+    QVERIFY(hasText("Forum", "Deleted, comes back if ticked"));
     QCOMPARE(check("Router"), Qt::Unchecked);
     QCOMPARE(check(devicesRow), Qt::Unchecked);
     QCOMPARE(check("Tablet"), Qt::Unchecked);

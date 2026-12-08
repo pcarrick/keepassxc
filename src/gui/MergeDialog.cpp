@@ -471,58 +471,40 @@ QString MergeDialog::outcomeText(const Merger::Change& change) const
     switch (change.outcome()) {
     case Outcome::IncomingReplacesCurrent:
         if (!newName.isEmpty()) {
-            return tr("Renamed to %1, incoming wins (newer), yours goes to history").arg(newName);
+            return tr("Renamed, incoming is newer, yours goes to history");
         }
-        return tr("Incoming wins (newer), yours goes to history");
+        return tr("Incoming is newer, yours goes to history");
     case Outcome::IncomingAddedToHistory:
-        return tr("Yours kept (newer), incoming goes to history");
+        return tr("Yours is newer, incoming goes to history");
     case Outcome::IncomingHistoryOnly:
-        return tr("Contents unchanged, incoming older versions added to history");
+        return tr("Contents unchanged, incoming versions added to history");
     case Outcome::SameTimestampConflict:
         return tr("Conflict (same time), yours kept: check manually");
     case Outcome::TargetNewerThanDeletion:
-        return tr("Deleted on incoming, but yours changed since: deleted only if ticked");
+        return tr("Deleted on incoming, modified, deleted if ticked");
     case Outcome::DeletedInTarget:
         // The yours time of this row is your deletion time
-        return change.sourceTime() > change.targetTime()
-                   ? tr("Deleted in yours, but changed on incoming since: comes back if ticked")
-                   : tr("Deleted in yours: comes back if ticked");
+        return change.sourceTime() > change.targetTime() ? tr("Deleted, modified, comes back if ticked")
+                                                         : tr("Deleted, comes back if ticked");
     case Outcome::None:
         break;
     }
 
     switch (change.type()) {
     case Merger::Change::Type::Added:
-        return tr("Added (not in yours)");
-    case Merger::Change::Type::Moved: {
-        // Where it goes: the incoming location, looked up by UUID
-        QString destination;
-        if (m_sourceDatabase) {
-            if (change.isGroup()) {
-                const auto* group = m_sourceDatabase->rootGroup()->findGroupByUuid(change.uuid());
-                if (group && group->parentGroup()) {
-                    destination = group->parentGroup()->name();
-                }
-            } else if (const auto* entry = m_sourceDatabase->rootGroup()->findEntryByUuid(change.uuid())) {
-                if (entry->group()) {
-                    destination = entry->group()->name();
-                }
-            }
-        }
-        return destination.isEmpty() ? tr("Moved (incoming move is newer)")
-                                     : tr("Moved to %1 (incoming move is newer)").arg(destination);
-    }
+        return tr("Added, new entry");
+    case Merger::Change::Type::Moved:
+        return tr("Moved, incoming move is newer");
     case Merger::Change::Type::Modified:
         // Groups have no history: the incoming settings replace yours
         if (!change.isGroup()) {
             return change.outcomeString();
         }
-        return newName.isEmpty() ? tr("Incoming wins (newer)")
-                                 : tr("Renamed to %1, incoming wins (newer)").arg(newName);
+        return newName.isEmpty() ? tr("Incoming is newer") : tr("Renamed, incoming is newer");
     case Merger::Change::Type::Deleted:
         return change.decidedBy() == Merger::Change::DecidedBy::ParentDeleted
                    ? tr("Deleted (its group was deleted on incoming)")
-                   : tr("Deleted on incoming: deleted only if ticked");
+                   : tr("Deleted on incoming: deleted if ticked");
     default:
         break;
     }
