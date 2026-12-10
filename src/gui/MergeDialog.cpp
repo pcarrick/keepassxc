@@ -46,6 +46,16 @@ namespace
     // A cell whose text is a warning: it stays red when its row is greyed out
     constexpr int WarningRole = Qt::UserRole + 2;
 
+    // A name without the " - Clone" suffixes that cloning adds, to match a clone with its original
+    QString withoutCloneSuffix(QString name)
+    {
+        const QString suffix(" - Clone");
+        while (name.endsWith(suffix)) {
+            name.chop(suffix.size());
+        }
+        return name;
+    }
+
     // The row reporting a change to the database's list of deleted items
     bool isDeletedObjectsRow(const Merger::Change& change)
     {
@@ -492,6 +502,12 @@ QString MergeDialog::outcomeText(const Merger::Change& change) const
 
     switch (change.type()) {
     case Merger::Change::Type::Added:
+        if (m_twinGroups.contains(change.uuid())) {
+            return tr("Added, same name as your group");
+        }
+        if (m_duplicateEntries.contains(change.uuid())) {
+            return tr("Added, possible duplicate");
+        }
         return tr("Added, new entry");
     case Merger::Change::Type::Moved:
         return tr("Moved, incoming move is newer");
@@ -603,6 +619,7 @@ void MergeDialog::updateChangeTable()
     preview.setSelection({});
     m_changes = preview.merge(true);
     setupSelection();
+    findDuplicates();
 
     // Fill the table unsorted, otherwise rows move while they are being added
     m_ui->changeTable->setSortingEnabled(false);
@@ -754,7 +771,11 @@ void MergeDialog::updateComparePane()
     int newVersions = 0;
     const auto uuid = change->uuid();
     if (!uuid.isNull() && m_sourceDatabase && m_targetDatabase) {
+        // A possible duplicate is compared with your item of the same name
         const auto* yoursEntry = m_targetDatabase->rootGroup()->findEntryByUuid(uuid);
+        if (!yoursEntry) {
+            yoursEntry = m_duplicateEntries.value(uuid);
+        }
         const auto* incomingEntry = m_sourceDatabase->rootGroup()->findEntryByUuid(uuid);
         if (yoursEntry || incomingEntry) {
             rows = compareEntries(yoursEntry, incomingEntry);
@@ -767,6 +788,9 @@ void MergeDialog::updateComparePane()
             }
         } else {
             const Group* yoursGroup = m_targetDatabase->rootGroup()->findGroupByUuid(uuid);
+            if (!yoursGroup) {
+                yoursGroup = m_twinGroups.value(uuid);
+            }
             const Group* incomingGroup = m_sourceDatabase->rootGroup()->findGroupByUuid(uuid);
             if (yoursGroup || incomingGroup) {
                 rows = compareGroups(yoursGroup, incomingGroup);
@@ -847,6 +871,15 @@ void MergeDialog::updateComparePane()
                 : tr("Decided by %1: %2")
                       .arg(QString("<b>%1</b>").arg(decidingField.toHtmlEscaped()), decision.toHtmlEscaped());
         title += QString("<br>") + decidedBy;
+    }
+    if (const auto* twin = m_twinGroups.value(uuid)) {
+        title += QString("<br>")
+                 + tr("Same name as your group %1, which has its own UUID").arg(twin->fullPath()).toHtmlEscaped();
+    } else if (const auto* duplicate = m_duplicateEntries.value(uuid)) {
+        title += QString("<br>")
+                 + tr("Possible duplicate of your entry %1 in %2, which has its own UUID")
+                       .arg(duplicate->title(), duplicate->group() ? duplicate->group()->fullPath() : QString())
+                       .toHtmlEscaped();
     }
     if (const auto dropped = change->droppedHistoryString(); !dropped.isEmpty()) {
         const auto* metadata = m_targetDatabase ? m_targetDatabase->metadata() : nullptr;
@@ -953,6 +986,73 @@ void MergeDialog::hideEvent(QHideEvent* event)
         config()->set(Config::GUI_MergeDialogSize, size());
     }
     QDialog::hideEvent(event);
+}
+
+void MergeDialog::findDuplicates()
+{
+    m_twinGroups.clear();
+    m_duplicateEntries.clear();
+    if (!m_sourceDatabase || !m_targetDatabase) {
+        return;
+    }
+    // Items new to yours: Added rows, but not those deleted in yours (they have the same UUID as before)
+    QSet<QUuid> added;
+    for (const auto& change : m_changes) {
+        if (change.type() == Merger::Change::Type::Added && change.outcome() == Merger::Change::Outcome::None) {
+            added.insert(change.uuid());
+        }
+    }
+    const auto* sourceRoot = m_sourceDatabase->rootGroup();
+    const auto* targetRoot = m_targetDatabase->rootGroup();
+    // Your group in the same place as an incoming group: by UUID, the root, or its twin
+    auto yoursFor = [&](const Group* incoming) -> const Group* {
+        if (incoming == sourceRoot) {
+            return targetRoot;
+        }
+        if (const auto* group = targetRoot->findGroupByUuid(incoming->uuid())) {
+            return group;
+        }
+        return m_twinGroups.value(incoming->uuid());
+    };
+
+    // Parents come before their children, so a twin inside a twin is found too
+    for (const auto* group : sourceRoot->groupsRecursive(false)) {
+        if (!added.contains(group->uuid()) || !group->parentGroup()) {
+            continue;
+        }
+        const auto* yoursParent = yoursFor(group->parentGroup());
+        if (!yoursParent) {
+            continue;
+        }
+        const auto name = withoutCloneSuffix(group->name());
+        for (const auto* child : yoursParent->children()) {
+            // Your group must not be in incoming itself: then incoming has both, and they aren't twins
+            if (withoutCloneSuffix(child->name()) == name && !sourceRoot->findGroupByUuid(child->uuid())) {
+                m_twinGroups.insert(group->uuid(), child);
+                break;
+            }
+        }
+    }
+
+    // Inside a twin pair: entries with the same title
+    for (auto it = m_twinGroups.cbegin(); it != m_twinGroups.cend(); ++it) {
+        const auto* incomingGroup = sourceRoot->findGroupByUuid(it.key());
+        if (!incomingGroup) {
+            continue;
+        }
+        for (const auto* entry : incomingGroup->entries()) {
+            if (!added.contains(entry->uuid())) {
+                continue;
+            }
+            const auto title = withoutCloneSuffix(entry->title());
+            for (const auto* yours : it.value()->entries()) {
+                if (withoutCloneSuffix(yours->title()) == title && !sourceRoot->findEntryByUuid(yours->uuid())) {
+                    m_duplicateEntries.insert(entry->uuid(), yours);
+                    break;
+                }
+            }
+        }
+    }
 }
 
 void MergeDialog::setupSelection()

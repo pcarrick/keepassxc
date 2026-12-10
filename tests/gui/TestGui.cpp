@@ -868,6 +868,112 @@ void TestGui::testMergeDialogDeletions()
     QVERIFY(yours->containsDeletedObject(devicesUuid));
 }
 
+void TestGui::testMergeDialogDuplicates()
+{
+    // A group new to yours with the same name as one of yours in the same place is a twin; inside a twin pair,
+    // an entry with the same title as one of yours (" - Clone" ignored) is a possible duplicate
+    QSharedPointer<Database> yours(new Database());
+    QSharedPointer<Database> incoming(new Database());
+    incoming->rootGroup()->setUuid(yours->rootGroup()->uuid());
+    auto addGroup = [](Group* parent, const QString& name, const QUuid& uuid = QUuid::createUuid()) {
+        auto* group = new Group();
+        group->setUuid(uuid);
+        group->setName(name);
+        group->setParent(parent);
+        return group;
+    };
+    auto addEntry = [](Group* group, const QString& title, const QString& password = "same") {
+        auto* entry = new Entry();
+        entry->setUuid(QUuid::createUuid());
+        entry->setTitle(title);
+        entry->setPassword(password);
+        entry->setGroup(group);
+        return entry;
+    };
+    // Work exists on both sides (same UUID); Streaming was made separately on each
+    const auto workUuid = QUuid::createUuid();
+    auto* yoursWork = addGroup(yours->rootGroup(), "Work", workUuid);
+    auto* incomingWork = addGroup(incoming->rootGroup(), "Work", workUuid);
+    auto* yoursStreaming = addGroup(yoursWork, "Streaming");
+    auto* incomingStreaming = addGroup(incomingWork, "Streaming");
+    auto* yoursMusic = addEntry(yoursStreaming, "Music");
+    auto* yoursVideo = addEntry(yoursStreaming, "Video");
+    auto* incomingMusic = addEntry(incomingStreaming, "Music");
+    auto* incomingVideo = addEntry(incomingStreaming, "Video - Clone", "different");
+    auto* incomingNews = addEntry(incomingStreaming, "News");
+    // Home and Media inside it were both made separately: a twin inside a twin
+    auto* yoursMedia = addGroup(addGroup(yours->rootGroup(), "Home"), "Media");
+    addEntry(yoursMedia, "TV");
+    auto* incomingHome = addGroup(incoming->rootGroup(), "Home");
+    auto* incomingMedia = addGroup(incomingHome, "Media");
+    auto* incomingTv = addEntry(incomingMedia, "TV");
+    // Same name in a different place: not a twin, and an entry with your title in it isn't a duplicate
+    addGroup(addGroup(yours->rootGroup(), "Personal"), "Mail");
+    auto* incomingMail = addGroup(incomingWork, "Mail");
+    auto* incomingMailMusic = addEntry(incomingMail, "Music");
+    Q_UNUSED(yoursMusic);
+
+    QPointer<MergeDialog> dialog = new MergeDialog(incoming, yours);
+    auto* changeTable = dialog->findChild<QTableWidget*>("changeTable");
+    auto* compareTitle = dialog->findChild<QLabel*>("compareTitleLabel");
+    QVERIFY(changeTable);
+    QVERIFY(compareTitle);
+    auto columnOf = [&](const QString& name) {
+        for (int column = 0; column < changeTable->columnCount(); ++column) {
+            if (changeTable->horizontalHeaderItem(column)->text() == name) {
+                return column;
+            }
+        }
+        return -1;
+    };
+    const int uuidColumn = columnOf("UUID");
+    const int outcomeColumn = columnOf("Outcome");
+    QVERIFY(uuidColumn >= 0);
+    QVERIFY(outcomeColumn >= 0);
+    auto rowOf = [&](const QUuid& uuid) {
+        for (int row = 0; row < changeTable->rowCount(); ++row) {
+            if (changeTable->item(row, uuidColumn)->text() == uuid.toString()) {
+                return row;
+            }
+        }
+        return -1;
+    };
+    auto outcome = [&](const QUuid& uuid) {
+        const int row = rowOf(uuid);
+        return row < 0 ? QString() : changeTable->item(row, outcomeColumn)->text();
+    };
+    const QString twin("Added, same name as your group");
+    const QString duplicate("Added, possible duplicate");
+    const QString added("Added, new entry");
+    QCOMPARE(outcome(incomingStreaming->uuid()), twin);
+    QCOMPARE(outcome(incomingHome->uuid()), twin);
+    QCOMPARE(outcome(incomingMedia->uuid()), twin);
+    QCOMPARE(outcome(incomingMusic->uuid()), duplicate);
+    QCOMPARE(outcome(incomingVideo->uuid()), duplicate);
+    QCOMPARE(outcome(incomingTv->uuid()), duplicate);
+    QCOMPARE(outcome(incomingNews->uuid()), added);
+    QCOMPARE(outcome(incomingMail->uuid()), added);
+    QCOMPARE(outcome(incomingMailMusic->uuid()), added);
+
+    // The pane compares a duplicate with your entry of that title: only the password differs
+    changeTable->selectRow(rowOf(incomingVideo->uuid()));
+    QVERIFY(compareTitle->text().contains("Possible duplicate of your entry Video in"));
+    auto* compareTable = dialog->findChild<QTableWidget*>("compareTable");
+    QVERIFY(compareTable);
+    bool passwordDiffers = false;
+    for (int row = 0; row < compareTable->rowCount(); ++row) {
+        if (compareTable->item(row, 1) && compareTable->item(row, 1)->text() == "Password") {
+            passwordDiffers = compareTable->item(row, 0) && compareTable->item(row, 0)->text().contains("≠");
+        }
+    }
+    QVERIFY(passwordDiffers);
+    changeTable->selectRow(rowOf(incomingStreaming->uuid()));
+    QVERIFY(compareTitle->text().contains(
+        QString("Same name as your group %1").arg(yoursStreaming->fullPath().toHtmlEscaped())));
+    Q_UNUSED(yoursVideo);
+    delete dialog;
+}
+
 void TestGui::testMergeDialogSelection()
 {
     // Each row has a checkbox on the left; only ticked rows are merged

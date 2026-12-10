@@ -6852,6 +6852,22 @@ This version is not meant for production use.</source>
         <source>Yours is newer, history added</source>
         <translation type="unfinished"></translation>
     </message>
+    <message>
+        <source>Added, same name as your group</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Added, possible duplicate</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Same name as your group %1, which has its own UUID</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Possible duplicate of your entry %1 in %2, which has its own UUID</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>Merger</name>

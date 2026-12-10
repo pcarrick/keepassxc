@@ -110,6 +110,13 @@ private:
     void onChangeItemChanged(QTableWidgetItem* item);
     QSharedPointer<Database> m_sourceDatabase;
     QSharedPointer<Database> m_targetDatabase;
+
+    // Possible duplicates: items new to yours (UUID) that match one of yours by name, keyed by the incoming
+    // UUID. A twin group has the same name as one of your groups in the same place; inside a twin pair, an
+    // entry with the same title as one of yours is a possible duplicate. " - Clone" is ignored in names
+    QHash<QUuid, const Group*> m_twinGroups;
+    QHash<QUuid, const Entry*> m_duplicateEntries;
+    void findDuplicates();
 };
 
 #endif // KEEPASSX_MERGEDIALOG_H

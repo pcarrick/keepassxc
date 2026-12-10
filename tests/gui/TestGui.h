@@ -44,6 +44,7 @@ private slots:
     void testMergeDialogPluginData();
     void testMergeDialogSelection();
     void testMergeDialogDeletions();
+    void testMergeDialogDuplicates();
     void testRemoteSyncDatabaseSameKey();
     void testRemoteSyncDatabaseRequiresPassword();
     void testRemoteSyncErrorDetail();
