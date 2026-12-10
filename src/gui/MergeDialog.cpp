@@ -661,10 +661,10 @@ void MergeDialog::updateChangeTable()
                 font.setBold(true);
                 item->setFont(font);
             }
-            // Warnings are red: the history limit warning in Details, and a conflict's outcome
+            // Warnings are red: the history limit warning in Details, and the outcome of a conflict or a
+            // possible duplicate
             if ((column == MergeDialogColumns::Details && !change.droppedHistoryString().isEmpty())
-                || (column == MergeDialogColumns::Outcome
-                    && change.outcome() == Merger::Change::Outcome::SameTimestampConflict)) {
+                || (column == MergeDialogColumns::Outcome && isWarningOutcome(change))) {
                 item->setForeground(warningColor());
                 item->setData(WarningRole, true);
                 if (column == MergeDialogColumns::Details) {
@@ -852,7 +852,7 @@ void MergeDialog::updateComparePane()
     }
     const auto summary = outcomeText(*change);
     auto summaryHtml = summary.toHtmlEscaped();
-    if (change->outcome() == Merger::Change::Outcome::SameTimestampConflict) {
+    if (isWarningOutcome(*change)) {
         summaryHtml = QString("<span style=\"color: %1\">%2</span>").arg(warningColor().name(), summaryHtml);
     }
     auto title = summary.isEmpty() ? QString("<b>%1</b>").arg(name.toHtmlEscaped())
@@ -986,6 +986,12 @@ void MergeDialog::hideEvent(QHideEvent* event)
         config()->set(Config::GUI_MergeDialogSize, size());
     }
     QDialog::hideEvent(event);
+}
+
+bool MergeDialog::isWarningOutcome(const Merger::Change& change) const
+{
+    return change.outcome() == Merger::Change::Outcome::SameTimestampConflict
+           || (change.type() == Merger::Change::Type::Added && m_duplicateEntries.contains(change.uuid()));
 }
 
 void MergeDialog::findDuplicates()

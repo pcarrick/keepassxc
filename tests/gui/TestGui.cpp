@@ -954,6 +954,11 @@ void TestGui::testMergeDialogDuplicates()
     QCOMPARE(outcome(incomingNews->uuid()), added);
     QCOMPARE(outcome(incomingMail->uuid()), added);
     QCOMPARE(outcome(incomingMailMusic->uuid()), added);
+    // A possible duplicate is a warning, in red; a twin group and a new entry aren't
+    const QBrush red(MergeDialog::warningColor());
+    QCOMPARE(changeTable->item(rowOf(incomingVideo->uuid()), outcomeColumn)->foreground(), red);
+    QVERIFY(changeTable->item(rowOf(incomingStreaming->uuid()), outcomeColumn)->foreground() != red);
+    QVERIFY(changeTable->item(rowOf(incomingNews->uuid()), outcomeColumn)->foreground() != red);
 
     // The pane compares a duplicate with your entry of that title: only the password differs
     changeTable->selectRow(rowOf(incomingVideo->uuid()));

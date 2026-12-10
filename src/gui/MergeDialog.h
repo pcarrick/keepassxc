@@ -117,6 +117,8 @@ private:
     QHash<QUuid, const Group*> m_twinGroups;
     QHash<QUuid, const Entry*> m_duplicateEntries;
     void findDuplicates();
+    // The Outcome is a warning, shown in red: a same-time conflict or a possible duplicate
+    bool isWarningOutcome(const Merger::Change& change) const;
 };
 
 #endif // KEEPASSX_MERGEDIALOG_H
