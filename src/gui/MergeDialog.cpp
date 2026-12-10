@@ -503,7 +503,7 @@ QString MergeDialog::outcomeText(const Merger::Change& change) const
     switch (change.type()) {
     case Merger::Change::Type::Added:
         if (m_twinGroups.contains(change.uuid())) {
-            return tr("Added, same name as your group");
+            return tr("Added, same name, duplicate possible");
         }
         if (m_duplicateEntries.contains(change.uuid())) {
             return tr("Added, possible duplicate");
@@ -619,6 +619,8 @@ void MergeDialog::updateChangeTable()
     preview.setSelection({});
     m_changes = preview.merge(true);
     setupSelection();
+    // Empty the table first: findDuplicates changes ticks, which also updates the rows on show
+    m_ui->changeTable->setRowCount(0);
     findDuplicates();
 
     // Fill the table unsorted, otherwise rows move while they are being added
@@ -991,7 +993,8 @@ void MergeDialog::hideEvent(QHideEvent* event)
 bool MergeDialog::isWarningOutcome(const Merger::Change& change) const
 {
     return change.outcome() == Merger::Change::Outcome::SameTimestampConflict
-           || (change.type() == Merger::Change::Type::Added && m_duplicateEntries.contains(change.uuid()));
+           || (change.type() == Merger::Change::Type::Added
+               && (m_duplicateEntries.contains(change.uuid()) || m_twinGroups.contains(change.uuid())));
 }
 
 void MergeDialog::findDuplicates()
@@ -1057,6 +1060,16 @@ void MergeDialog::findDuplicates()
                     break;
                 }
             }
+        }
+    }
+
+    // Twin groups and possible duplicates start unticked: yours stays as it is unless you choose otherwise.
+    // Nothing inside an unticked new group can be added, so its contents are unticked too
+    for (int index = 0; index < m_changes.size(); ++index) {
+        const auto& change = m_changes[index];
+        if (change.type() == Merger::Change::Type::Added
+            && (m_twinGroups.contains(change.uuid()) || m_duplicateEntries.contains(change.uuid()))) {
+            setTicked(index, false);
         }
     }
 }

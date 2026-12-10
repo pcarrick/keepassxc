@@ -942,7 +942,7 @@ void TestGui::testMergeDialogDuplicates()
         const int row = rowOf(uuid);
         return row < 0 ? QString() : changeTable->item(row, outcomeColumn)->text();
     };
-    const QString twin("Added, same name as your group");
+    const QString twin("Added, same name, duplicate possible");
     const QString duplicate("Added, possible duplicate");
     const QString added("Added, new entry");
     QCOMPARE(outcome(incomingStreaming->uuid()), twin);
@@ -954,11 +954,29 @@ void TestGui::testMergeDialogDuplicates()
     QCOMPARE(outcome(incomingNews->uuid()), added);
     QCOMPARE(outcome(incomingMail->uuid()), added);
     QCOMPARE(outcome(incomingMailMusic->uuid()), added);
-    // A possible duplicate is a warning, in red; a twin group and a new entry aren't
+    // A twin group and a possible duplicate are warnings, in red; a new entry isn't
     const QBrush red(MergeDialog::warningColor());
     QCOMPARE(changeTable->item(rowOf(incomingVideo->uuid()), outcomeColumn)->foreground(), red);
-    QVERIFY(changeTable->item(rowOf(incomingStreaming->uuid()), outcomeColumn)->foreground() != red);
+    QCOMPARE(changeTable->item(rowOf(incomingStreaming->uuid()), outcomeColumn)->foreground(), red);
     QVERIFY(changeTable->item(rowOf(incomingNews->uuid()), outcomeColumn)->foreground() != red);
+
+    // Twins and duplicates start unticked, and so does everything inside an unticked twin group
+    auto check = [&](const QUuid& uuid) { return changeTable->item(rowOf(uuid), 0)->checkState(); };
+    for (const auto& uuid : {incomingStreaming->uuid(),
+                             incomingHome->uuid(),
+                             incomingMedia->uuid(),
+                             incomingMusic->uuid(),
+                             incomingVideo->uuid(),
+                             incomingTv->uuid(),
+                             incomingNews->uuid()}) {
+        QCOMPARE(check(uuid), Qt::Unchecked);
+    }
+    QCOMPARE(check(incomingMail->uuid()), Qt::Checked);
+    QCOMPARE(check(incomingMailMusic->uuid()), Qt::Checked);
+    // Ticking a duplicate ticks its twin group, which it needs
+    changeTable->item(rowOf(incomingVideo->uuid()), 0)->setCheckState(Qt::Checked);
+    QCOMPARE(check(incomingStreaming->uuid()), Qt::Checked);
+    QCOMPARE(check(incomingMusic->uuid()), Qt::Unchecked);
 
     // The pane compares a duplicate with your entry of that title: only the password differs
     changeTable->selectRow(rowOf(incomingVideo->uuid()));
@@ -976,7 +994,21 @@ void TestGui::testMergeDialogDuplicates()
     QVERIFY(compareTitle->text().contains(
         QString("Same name as your group %1").arg(yoursStreaming->fullPath().toHtmlEscaped())));
     Q_UNUSED(yoursVideo);
-    delete dialog;
+
+    // Merge: only the ticked twin group and duplicate come in, next to yours
+    QTest::failOnWarning(QRegularExpression("Merge results differed"));
+    auto* buttonBox = dialog->findChild<QDialogButtonBox*>("buttonBox");
+    QTest::mouseClick(buttonBox->button(QDialogButtonBox::Ok), Qt::LeftButton);
+    QTRY_VERIFY(dialog.isNull());
+    auto* root = yours->rootGroup();
+    QVERIFY(root->findGroupByUuid(incomingStreaming->uuid()));
+    QVERIFY(root->findEntryByUuid(incomingVideo->uuid()));
+    QVERIFY(!root->findEntryByUuid(incomingMusic->uuid()));
+    QVERIFY(!root->findEntryByUuid(incomingNews->uuid()));
+    QVERIFY(!root->findGroupByUuid(incomingHome->uuid()));
+    QVERIFY(!root->findEntryByUuid(incomingTv->uuid()));
+    QVERIFY(root->findGroupByUuid(incomingMail->uuid()));
+    QVERIFY(root->findEntryByUuid(incomingMailMusic->uuid()));
 }
 
 void TestGui::testMergeDialogSelection()
